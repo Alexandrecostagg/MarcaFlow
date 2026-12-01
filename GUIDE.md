@@ -20,6 +20,14 @@
 
 O cache e as cópias automáticas são separados por UID. Cada aba mantém sua própria fila pendente; alterações de outra aba não sobrescrevem esses rascunhos. Rascunhos de abas encerradas podem ser exportados pelo aviso de recuperação da conta. Sair encerra a assinatura remota, limpa os formulários e retira da memória a carteira autenticada; o cache da conta permanece para recuperação posterior. Isso não protege dados locais contra alguém que tenha acesso ao perfil/disco do navegador. Use perfis de sistema separados em dispositivos compartilhados.
 
+Se a primeira leitura falhar por conexão, a sessão tenta recuperá-la mesmo sem novas edições e restabelece a escuta das alterações. As tentativas usam espera crescente de 3 até 30 segundos enquanto a página permanece aberta; o navegador pode adiar temporizadores em segundo plano. Erros de permissão/autenticação, conflito ou armazenamento local interrompem a repetição automática. Resolva a causa e use **Tentar sincronizar**.
+
+Uma atualização recebida durante formulário aberto ou salvamento fica guardada para aplicação posterior. Ao terminar a edição, a versão mais recente é aplicada quando for seguro; havendo rascunho local concorrente, ele é preservado e o sistema informa conflito. Respostas antigas não reduzem uma revisão já confirmada. Trocar de conta descarta a atualização adiada e invalida callbacks da sessão anterior. Se o servidor confirmar uma gravação mas o cache falhar, o estado só volta a **Sincronizado** após uma tentativa que também confirme a cópia recuperável local.
+
+A rotina restabelece assinaturas encerradas por erro transitório, conforme o [ciclo de vida das escutas do Firestore](https://firebase.google.com/docs/firestore/query-data/listen#handle_listen_errors). Falha de permissão requer intervenção e não cria um ciclo de requisições negadas.
+
+Validação de reconexão em 01/12/2026: quatro falhas foram reproduzidas antes da correção. Onze regressões adicionais cobrem ordem de revisões, retomada sem edição, formulários, gravação em andamento, troca de conta, permissão e falha do cache. No teste autenticado com SDK, desativar a rede provocou a falha inicial; reativá-la recuperou a leitura/escuta e uma revisão adiada foi aplicada após encerrar a edição, sem novo evento. No navegador com conta sintética, uma segunda sessão atualizou o cliente enquanto o formulário estava aberto: o rascunho permaneceu e, após cancelar, a versão remota apareceu automaticamente, sem recarregar e sem erros de console. Os testes encerram clientes e emuladores descartáveis; não alteram documentos de produção.
+
 Os dados antigos não tinham identificação confiável de proprietário. O botão **Exportar dados anteriores** baixa a versão anterior e o financeiro antigo, sem removê-los. Restaure esse arquivo somente na conta escolhida pelo responsável.
 
 ## Compartilhamento
@@ -88,7 +96,7 @@ Retorno: preservar os caches e filas pendentes; selecionar o commit anterior e s
 | Arquivos e chaves | A aplicação registra metadados; anexos originais externos e chaves administrativas exigem inventário do responsável. Chaves de ensaio não são chaves de produção. |
 | Homologação | Auth/Firestore locais com projeto fictício, SDK com duas contas/sessões e navegador autenticado validados. Não foi criado projeto remoto adicional. |
 | Monitoramento | Monitor HTTP independente ativo no Actions com quatro probes e timeout; primeira execução externa aprovada em 01/12/2026. Verificador local de recibos sem chave privada e retenção em simulação. Notificação entregue não foi comprovada. O monitor HTTP não acompanha backups. |
-| Publicação | Versão `1eabd8d` publicada em 01/12/2026 no Pages e regras conferidas contra o checkout; PR #2 integrado com CI aprovada. Main protegida com quatro checks obrigatórios. Publicação local explícita disponível; CI não tem segredos de deploy configurados. Deployment anterior registrado para retorno. |
+| Publicação | Primeira publicação controlada em 01/12/2026 (`1eabd8d`, PR #2), seguida de melhorias validadas. A versão live é conferida por commit/hash em `/build-info.json`; regras comparadas com o checkout. Main protegida com quatro checks obrigatórios. Publicação local explícita disponível; CI não tem segredos de deploy configurados. Deployment anterior registrado para retorno. |
 | Continuidade | Fila sobrevive a falhas e recarregamentos; cache é por conta. Dispositivo, autenticação, região/plano e conexão continuam dependências da operação. |
 | Acessos e incidentes | Regras por proprietário, logs anexados à transação, links revogáveis e expiração. Recuperação/MFA administrativo e responsável por incidentes ainda precisam ser confirmados. |
 

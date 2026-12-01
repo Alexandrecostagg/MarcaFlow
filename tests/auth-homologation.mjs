@@ -5,7 +5,7 @@ import {initializeApp, deleteApp} from 'firebase/app';
 import {getAuth,connectAuthEmulator,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,deleteUser} from 'firebase/auth';
 import * as sdk from 'firebase/firestore';
 import {createFirebaseWorkspaceTransport} from '../public/firebase-workspace.js';
-import {emptyWorkspace} from '../public/workspace.js';
+import {emptyWorkspace,createWorkspaceSession} from '../public/workspace.js';
 import {buildPortalPayload, createPortalToken, portalId} from '../public/portal.js';
 const contexts=[];
 function context(name){
@@ -23,8 +23,10 @@ test.before(async()=>{
  await signInWithEmailAndPassword(second.auth,emailA,password);
 });
 test.after(async()=>{
+ for(const entry of contexts){await sdk.disableNetwork(entry.db);await sdk.terminate(entry.db);}
  for(const entry of [first,other])if(entry.auth.currentUser)await deleteUser(entry.auth.currentUser);
- for(const entry of contexts){await sdk.terminate(entry.db);await deleteApp(entry.app);}
+ for(const entry of contexts)if(entry.auth.currentUser)await signOut(entry.auth);
+ for(const entry of contexts)await deleteApp(entry.app);
 });
 test('duas sessões com login real do SDK veem a revisão confirmada e atualizações em tempo real',async()=>{
  const payload=emptyWorkspace();payload.clients.push({id:'sintetico',name:'Cliente sintético'});payload.processes.push({id:'p1',clientId:'sintetico',brand:'MARCA SINTETICA',classes:'35'});
@@ -65,4 +67,27 @@ test('sair invalida o transporte da sessão sem afetar a outra sessão da mesma 
  await signOut(second.auth);
  await assert.rejects(second.transport.load(uidA),{code:'workspace/session-changed'});
  assert.equal((await first.transport.load(uidA)).revision,2);
+});
+
+test('rede desativada no SDK se recupera e atualização adiada por edição chega sem novo evento',async()=>{
+ const recovering=context('recovering');
+ await signInWithEmailAndPassword(recovering.auth,emailA,password);
+ const cache=new Map();let editing=false,receivedRevision=0;
+ const session=createWorkspaceSession({storage:{getItem:key=>cache.get(key)??null,setItem:(key,value)=>cache.set(key,value),removeItem:key=>cache.delete(key)},retryMs:20,deferMs:20,canApplyRemote:()=>!editing,transport:{...recovering.transport,watch:(uid,next,error)=>recovering.transport.watch(uid,remote=>{receivedRevision=remote?.revision||0;next(remote);},error)}});
+ const eventually=async condition=>{const deadline=Date.now()+10000;while(!condition()){assert.ok(Date.now()<deadline,'Recuperação no SDK não foi confirmada');await new Promise(resolve=>setTimeout(resolve,20));}};
+ try{
+  await sdk.disableNetwork(recovering.db);
+  await session.start(uidA);assert.equal(session.status,'offline');
+  await sdk.enableNetwork(recovering.db);
+  await eventually(()=>session.status==='synced');
+  assert.equal(session.snapshot().revision,2);
+  editing=true;
+  const remote=await first.transport.load(uidA);remote.payload.processes[0].brand='MARCA APOS RECONEXAO';
+  await first.transport.save(uidA,remote.payload,2);
+  await eventually(()=>receivedRevision===3);
+  assert.equal(session.data.processes[0].brand,'MARCA ATUALIZADA');
+  editing=false;
+  await eventually(()=>session.snapshot().revision===3);
+  assert.equal(session.data.processes[0].brand,'MARCA APOS RECONEXAO');
+ }finally{session.close();}
 });
