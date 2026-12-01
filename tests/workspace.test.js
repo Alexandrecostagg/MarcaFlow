@@ -170,6 +170,18 @@ test('falha ao guardar confirmação do servidor bloqueia sucesso até recuperar
   assert.equal(session.data.clients[0].id, 'confirmado');
 });
 
+test('atualização adiada não esconde uma falha de permissão antes de nova tentativa explícita', async t => {
+  let editing = false, receive, failure;
+  const { session, remote } = harness(t, { sessionOptions: { deferMs: 10, canApplyRemote: () => !editing }, transport: { watch: (_, next, error) => { receive = next; failure = error; return () => {}; } } });
+  remote.set('A', remoteVersion(1, 'inicial')); await session.start('A');
+  editing = true; remote.set('A', remoteVersion(2, 'nova')); receive(remote.get('A'));
+  failure(Object.assign(Error('denied'), { code: 'permission-denied' }));
+  editing = false; await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(session.status, 'error'); assert.equal(session.snapshot().revision, 1);
+  await session.refresh();
+  assert.equal(session.status, 'synced'); assert.equal(session.snapshot().revision, 2);
+});
+
 test('contas A/B e modo local têm caches separados; dados antigos não são atribuídos à conta', async t => {
   const { session, storage, remote } = harness(t);
   storage.setItem('marcaflow-v1', JSON.stringify({ clients: [{ id: 'old', name: 'Anterior' }] }));

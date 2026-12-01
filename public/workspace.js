@@ -67,7 +67,10 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   function reportFailure(error) {
     clearTimeout(timer);
     if (error.code === "workspace/conflict") { clearRecovery(); emit("conflict", error); }
-    else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed", "workspace/storage-error"].includes(error.code)) { clearRecovery(); emit("error", error); }
+    else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed", "workspace/storage-error"].includes(error.code)) {
+      if (deferredRemote) deferredRemote.options.allowRetry = false;
+      clearRecovery(); emit("error", error);
+    }
     else { emit("offline", error); scheduleRecovery(); }
   }
   function stopWatch() {
@@ -107,9 +110,10 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   }
   function drainDeferred() {
     if (!deferredRemote || !ready) return;
+    if (status === "error" && !deferredRemote.options.allowRetry) return;
     if (inFlight || !canApplyRemote()) { scheduleDeferred(); return; }
     const next = deferredRemote; deferredRemote = undefined;
-    try { acceptRemote(next.value, next.options); } catch (error) { emit("error", error); }
+    try { acceptRemote(next.value, next.options); ensureWatch(); } catch (error) { emit("error", error); }
   }
   function receiveRemote(remote, options = {}) {
     const revision = revisionOf(remote);
@@ -117,7 +121,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       if (status === "loading") emit("error", new Error("A versão remota é anterior à última revisão confirmada. A cópia local foi preservada."));
       return;
     }
-    if (inFlight || (!options.discardPending && !canApplyRemote())) {
+    if (inFlight || (status === "error" && !options.allowRetry) || (!options.discardPending && !canApplyRemote())) {
       if (!deferredRemote || revision >= revisionOf(deferredRemote.value)) deferredRemote = { value: structuredClone(remote), options };
       scheduleDeferred();
     } else acceptRemote(remote, options);
@@ -219,8 +223,9 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       if (token !== generation) return;
       if (discardPending && (inFlight || edit !== version)) return;
       clearRecovery(); retryDelay = retryMs;
+      if (deferredRemote) deferredRemote.options.allowRetry = true;
       receiveRemote(remote, { allowRetry: true, discardPending });
-      ensureWatch();
+      ensureWatch(); drainDeferred();
     } catch (error) { if (token === generation) reportFailure(error); }
   }
   function close() { ++generation; ready = false; clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined; deferredRemote = undefined; stopWatch(); }
