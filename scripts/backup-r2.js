@@ -12,6 +12,13 @@ export function validateEncryptedCopy(bytes, receipt) {
   if (bytes.length > 8 * 1024 * 1024 || receipt.projectId !== 'marcaflow-inpi' || receipt.version !== 1 || receipt.bytes !== bytes.length || receipt.sha256 !== digest(bytes)) throw new Error('Cópia não corresponde ao recibo do MarcaFlow.');
   const envelope = JSON.parse(bytes.toString());
   if (envelope.format !== 'marcaflow-encrypted' || envelope.version !== 1 || envelope.algorithm !== 'AES-256-GCM+RSA-OAEP-SHA256' || !/^[a-f0-9]{64}$/.test(envelope.keyId) || !envelope.ciphertext || !envelope.key || !envelope.tag || !envelope.iv) throw new Error('Somente a cifra do backup pode ser enviada.');
+  if (Object.keys(envelope).some(key => !['format', 'version', 'algorithm', 'keyId', 'iv', 'tag', 'key', 'ciphertext'].includes(key))) throw new Error('Campos extras não podem ser enviados com a cifra.');
+  for (const [name, minimum, maximum] of [['iv', 12, 12], ['tag', 16, 16], ['key', 384, 1024], ['ciphertext', 1, 8 * 1024 * 1024]]) {
+    const value = envelope[name];
+    if (typeof value !== 'string') throw new Error('Envelope criptografado inválido.');
+    const decoded = Buffer.from(value, 'base64');
+    if (decoded.toString('base64') !== value || decoded.length < minimum || decoded.length > maximum) throw new Error('Envelope criptografado inválido.');
+  }
 }
 
 export async function uploadVerifiedCopy({ bytes, receipt, store }) {

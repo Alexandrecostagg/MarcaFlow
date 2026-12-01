@@ -4,13 +4,14 @@ import { pathToFileURL } from 'node:url';
 import { validateEncryptedCopy, backupBucket } from './backup-r2.js';
 
 export function backupStatus(entries, { now = Date.now(), maxAgeHours = 30, minCopies = 7, retentionDays = 30 } = {}) {
-  const valid = entries.filter(entry => entry.valid && Number.isFinite(Date.parse(entry.readTime)) && Date.parse(entry.readTime) <= now + 300000).sort((a, b) => Date.parse(b.readTime) - Date.parse(a.readTime));
+  const checked = entries.map(entry => ({ ...entry, valid: entry.valid && Number.isFinite(Date.parse(entry.readTime)) && Date.parse(entry.readTime) <= now + 300000 }));
+  const valid = checked.filter(entry => entry.valid).sort((a, b) => Date.parse(b.readTime) - Date.parse(a.readTime));
   const latest = valid[0], ageHours = latest ? (now - Date.parse(latest.readTime)) / 3600000 : null;
   const remote = valid.filter(entry => entry.remoteVerified), latestRemote = remote[0];
   return {
-    ok: !!latest && ageHours <= maxAgeHours && entries.every(entry => entry.valid),
+    ok: !!latest && ageHours <= maxAgeHours && checked.every(entry => entry.valid),
     validCopies: valid.length,
-    invalidCopies: entries.filter(entry => !entry.valid).length,
+    invalidCopies: checked.filter(entry => !entry.valid).length,
     lastReadTime: latest?.readTime || null,
     ageHours,
     remoteReceiptRecorded: !!latestRemote,

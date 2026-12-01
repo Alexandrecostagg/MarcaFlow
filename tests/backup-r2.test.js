@@ -30,3 +30,11 @@ test('JSON em claro e cópia de outro projeto são recusados antes do envio', as
 test('recibo remoto adulterado impede confirmação de conclusão', async () => {
   await assert.rejects(uploadVerifiedCopy({ bytes, receipt, store: { put: async () => {}, get: async key => key.endsWith('.json') ? Buffer.from('{}') : bytes } }), /Recibo remoto inconsistente/);
 });
+test('campos extras em claro e envelope malformado são recusados antes da transferência', async () => {
+  for (const change of [{ plaintext: 'NAO ENVIAR' }, { tag: 'invalido' }, { iv: Buffer.alloc(8).toString('base64') }]) {
+    const invalid = Buffer.from(JSON.stringify({ ...JSON.parse(bytes), ...change }));
+    let writes = 0;
+    await assert.rejects(uploadVerifiedCopy({ bytes: invalid, receipt: { ...receipt, bytes: invalid.length, sha256: digest(invalid) }, store: { put: async () => writes++ } }));
+    assert.equal(writes, 0);
+  }
+});
