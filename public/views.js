@@ -19,12 +19,13 @@ function metric(label, value, note, icon) {
 
 function processRows(items) {
   if (!items.length) return `<tr><td colspan="7" class="empty">Nenhum processo encontrado.</td></tr>`;
+  const clientNames = new Map(data.clients.map(item => [item.id, item.name]));
   return items.map((item) => {
     const deadlineDays = daysUntil(item.internalDeadline);
     const deadlineClass = deadlineDays < 0 ? "deadline overdue" : "deadline";
     const deadline = item.internalDeadline ? formatDate(item.internalDeadline) : "Sem prazo";
     return `<tr data-id="${escapeHtml(item.id)}" class="process-row">
-      <td><button type="button" class="text-button brand-name" aria-label="Abrir processo ${escapeHtml(item.brand)}">${escapeHtml(item.brand)}</button><br><span class="subtle">${escapeHtml(client(item.clientId).name)}</span></td>
+      <td><button type="button" class="text-button brand-name" aria-label="Abrir processo ${escapeHtml(item.brand)}">${escapeHtml(item.brand)}</button><br><span class="subtle">${escapeHtml(clientNames.get(item.clientId) ?? "Cliente não informado")}</span></td>
       <td>${item.number ? escapeHtml(item.number) : '<span class="subtle">Pré-depósito</span>'}</td>
       <td>${escapeHtml(item.classes)}</td>
       <td>${escapeHtml(item.flowStage)}</td>
@@ -75,4 +76,15 @@ function knowledgeSources() {
   return (window.marcaFlowKnowledge || []).map(item => `<a class="source-card" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.source)}</span></a>`).join("");
 }
 
-export { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources };
+function paginationControls(result, name, label) {
+  const noun = result.total === 1 ? label.slice(0, -1) : label;
+  return `<nav class="list-pagination" aria-label="Paginação de ${label}">
+    <span id="${name}-list-summary" class="subtle" role="status" tabindex="-1">Mostrando ${result.from}–${result.to} de ${result.total} ${noun}</span>
+    <div class="pagination-actions">
+      <button type="button" id="${name}-page-previous" class="secondary-button" data-list-change="${name}" data-page-target="${result.page - 1}" ${result.page === 1 ? "disabled" : ""} aria-label="Página anterior de ${label}">Anterior</button>
+      <label class="pagination-select"><span>Página</span><select id="${name}-page-select" data-list-page="${name}" aria-label="Página de ${label}" ${result.pages === 1 ? "disabled" : ""}>${Array.from({ length: result.pages }, (_, index) => `<option value="${index + 1}" ${index + 1 === result.page ? "selected" : ""}>${index + 1}</option>`).join("")}</select><span>de ${result.pages}</span></label>
+      <button type="button" id="${name}-page-next" class="secondary-button" data-list-change="${name}" data-page-target="${result.page + 1}" ${result.page === result.pages ? "disabled" : ""} aria-label="Próxima página de ${label}">Próxima</button>
+    </div></nav>`;
+}
+
+export { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources, paginationControls };

@@ -238,6 +238,12 @@ label input:focus, label select:focus, label textarea:focus { border-color: #73a
 .detail-item strong { font-size: 12px; }
 .detail-notes { padding: 11px; border-left: 3px solid var(--green); color: #45534f; background: var(--surface-muted); font-size: 12px; line-height: 1.55; }
 
+.list-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px; }
+.pagination-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pagination-select { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.pagination-select select { width: auto; min-width: 64px; padding: 8px; }
+.list-pagination button:disabled { opacity: .5; cursor: default; }
+
 @media (max-width: 1040px) {
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
   .dashboard-grid { grid-template-columns: 1fr; }

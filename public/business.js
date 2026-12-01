@@ -1,5 +1,6 @@
 import { iso, data, client } from "./store.js?v=2026.12.01";
 import { flowStageByStatus } from "./utils.js?v=2026.12.01";
+import { selectProcesses } from "./portfolio-list.js?v=2026.12.01";
 
 const today = new Date();
 
@@ -177,10 +178,7 @@ function parseClasses(value) {
 }
 
 function filterProcesses(items = data.processes) {
-  const query = window.query || "";
-  const term = query.trim().toLowerCase();
-  if (!term) return items;
-  return items.filter((item) => [item.brand, item.number, item.status, item.flowStage, item.classes, item.lastRpi, item.lastDispatchCode, client(item.clientId).name].join(" ").toLowerCase().includes(term));
+  return selectProcesses({ processes: items, clients: data.clients }, { query: window.query || "" });
 }
 
 function addDays(value, amount) {

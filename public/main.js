@@ -8,7 +8,8 @@ import {
   classByCode, classAffinity, recommendedClasses, calculateEstimate,
   availabilityRisk, parseClasses, filterProcesses, addDays, OFFICIAL_FEES
 } from "./business.js?v=2026.12.01";
-import { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources } from "./views.js?v=2026.12.01";
+import { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources, paginationControls } from "./views.js?v=2026.12.01";
+import { LIST_PAGE_SIZE, paginate, selectProcesses, selectClients, processCountsByClient } from "./portfolio-list.js?v=2026.12.01";
 import { escapeHtml, openModal, closeModal, sanitizeAgentInput, downloadJson } from "./utils.js?v=2026.12.01";
 import {
   answerQuestion, agentIntro, renderAgentAnswer,
@@ -82,6 +83,8 @@ let availabilityPrefill = null;
 let editingProcessId = null;
 let editingClientId = null;
 let editingDocumentId = null;
+const listPages = { clients: 1, processes: 1 };
+const processFilters = { status: "", stage: "", className: "" };
 
 window.data = data;
 Object.defineProperty(window, "view", { configurable: true, get: () => view, set: next => { view = next; } });
@@ -129,6 +132,8 @@ async function changeAccount(user) {
   editingProcessId = editingClientId = editingDocumentId = null;
   currentGRUProcess = null;
   view = "dashboard"; query = "";
+  listPages.clients = listPages.processes = 1;
+  Object.assign(processFilters, { status: "", stage: "", className: "" });
   document.getElementById("global-search").value = "";
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
   document.querySelectorAll("dialog form").forEach(form => form.reset());
@@ -309,11 +314,15 @@ function availabilityResult(record) {
 }
 
 function processes() {
+  const result = paginate(selectProcesses(data, { query, ...processFilters }), listPages.processes);
+  listPages.processes = result.page;
+  const options = (values, selected) => [...new Set([...values, selected].filter(Boolean))].map(value => `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(value)}</option>`).join("");
   return `<div class="page-head"><div><h2>Processos de marcas</h2><p>Gerencie depósitos, publicações, exigências, oposições e registros.</p></div><div class="page-actions"><button class="secondary-button" id="import-portfolio"><span>↥</span>Importar carteira</button><button class="primary-button" id="page-new-process"><span>＋</span>Novo processo</button></div></div>
     <div class="notice quiet">Para importar em lote, use o modelo CSV ou JSON da pasta <code>importacoes/</code>. O arquivo deve ter ao menos marca, titular/cliente, classes e, para monitoramento automático, número do processo.</div>
     <article class="panel">
-      <div class="filters"><div class="filter-row"><select id="status-filter"><option value="">Todos os status</option>${[...new Set(data.processes.map(p => p.status))].map(s => `<option>${escapeHtml(s)}</option>`).join("")}</select><select id="stage-filter"><option value="">Todas as etapas</option>${[...new Set(data.processes.map(p => p.flowStage))].map(s => `<option>${escapeHtml(s)}</option>`).join("")}</select><select id="class-filter"><option value="">Todas as classes</option>${[...new Set(data.processes.flatMap(p => p.classes.split(",").map(c => c.trim())))].sort((a,b) => Number(a)-Number(b)).map(c => `<option>${escapeHtml(c)}</option>`).join("")}</select></div><span class="subtle">${filterProcesses().length} resultados</span></div>
-      <div id="process-table">${processTable(filterProcesses())}</div>
+      <div class="filters"><div class="filter-row"><select id="status-filter" aria-label="Status dos processos"><option value="">Todos os status</option>${options(data.processes.map(p => p.status), processFilters.status)}</select><select id="stage-filter" aria-label="Etapa dos processos"><option value="">Todas as etapas</option>${options(data.processes.map(p => p.flowStage), processFilters.stage)}</select><select id="class-filter" aria-label="Classe dos processos"><option value="">Todas as classes</option>${options([...new Set(data.processes.flatMap(p => String(p.classes || "").split(",").map(c => c.trim())))].sort((a,b) => Number(a)-Number(b)), processFilters.className)}</select></div></div>
+      <div id="process-table">${processTable(result.items)}</div>
+      ${paginationControls(result, "processes", "processos")}
     </article>`;
 }
 
@@ -336,11 +345,14 @@ function funnel() {
 }
 
 function clients() {
-  const cards = data.clients.filter((c) => !query || [c.name, c.document, c.email, c.contact].join(" ").toLowerCase().includes(query.toLowerCase())).map((item) => {
-    const count = data.processes.filter(p => p.clientId === item.id).length;
+  const result = paginate(selectClients(data.clients, query), listPages.clients);
+  listPages.clients = result.page;
+  const counts = processCountsByClient(data.processes);
+  const cards = result.items.map((item) => {
+    const count = counts.get(item.id) || 0;
     return `<article class="client-card"><div class="client-card-top"><div><h3>${escapeHtml(item.name)}</h3><span class="badge gray">${escapeHtml(item.profile)}</span> ${discountStatusBadge(item)}</div><button class="icon-button" title="Editar ou excluir cliente" data-client-edit="${escapeHtml(item.id)}">⋯</button></div><p>${escapeHtml(item.document)}</p><p>${escapeHtml(item.email || "E-mail não informado")}</p><p>${escapeHtml(item.phone || "Telefone não informado")}</p><div class="client-card-footer"><span>${count} processo(s)</span><span>${escapeHtml(item.contact || "Sem contato")}</span></div></article>`;
   }).join("");
-  return `<div class="page-head"><div><h2>Clientes</h2><p>Titulares e contatos vinculados à carteira.</p></div><button class="primary-button" id="page-new-client"><span>＋</span>Novo cliente</button></div><section class="client-grid">${cards || '<div class="empty">Nenhum cliente encontrado.</div>'}</section>`;
+  return `<div class="page-head"><div><h2>Clientes</h2><p>Titulares e contatos vinculados à carteira.</p></div><button class="primary-button" id="page-new-client"><span>＋</span>Novo cliente</button></div><section class="client-grid">${cards || '<div class="empty">Nenhum cliente encontrado.</div>'}</section>${paginationControls(result, "clients", "clientes")}`;
 }
 
 function deadlines() {
@@ -621,13 +633,18 @@ async function handleAgentSubmit(event) {
   await submitAgentQuestion(event.currentTarget);
 }
 
-function applyProcessFilters() {
-  const status = document.getElementById("status-filter").value;
-  const stage = document.getElementById("stage-filter").value;
-  const className = document.getElementById("class-filter").value;
-  const items = filterProcesses().filter(p => (!status || p.status === status) && (!stage || p.flowStage === stage) && (!className || p.classes.split(",").map(c => c.trim()).includes(className)));
-  document.getElementById("process-table").innerHTML = processTable(items);
-  document.querySelectorAll(".process-row").forEach(row => row.addEventListener("click", () => showDetails(row.dataset.id)));
+function applyProcessFilters(event) {
+  Object.assign(processFilters, { status: document.getElementById("status-filter").value, stage: document.getElementById("stage-filter").value, className: document.getElementById("class-filter").value });
+  listPages.processes = 1;
+  render();
+  document.getElementById(event.currentTarget.id)?.focus();
+}
+
+function changeListPage(name, page, focusId) {
+  listPages[name] = page;
+  render();
+  const control = document.getElementById(focusId);
+  (control && !control.disabled ? control : document.getElementById(`${name}-list-summary`))?.focus();
 }
 
 function render() {
@@ -640,6 +657,8 @@ function render() {
 }
 
 function bindViewEvents() {
+  document.querySelectorAll("[data-list-change]").forEach(button => button.addEventListener("click", () => changeListPage(button.dataset.listChange, Number(button.dataset.pageTarget), button.id)));
+  document.querySelectorAll("[data-list-page]").forEach(select => select.addEventListener("change", () => changeListPage(select.dataset.listPage, Number(select.value), select.id)));
   document.querySelectorAll("[data-petition-type]").forEach(button => button.addEventListener("click", () => showPetitionForm(button.dataset.petitionType)));
   if (view === "gru" && currentGRUProcess) {
     const details = calculateGRUForRegistration(currentGRUProcess);
@@ -699,7 +718,7 @@ document.querySelectorAll(".nav-item[data-view]").forEach(button => button.addEv
 }));
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => closeModal(button.dataset.close)));
 document.getElementById("open-process-modal").addEventListener("click", () => showProcessForm());
-document.getElementById("global-search").addEventListener("input", event => { query = event.target.value; render(); });
+document.getElementById("global-search").addEventListener("input", event => { query = event.target.value; listPages.clients = listPages.processes = 1; render(); });
 document.getElementById("notification-button").addEventListener("click", () => { view = "deadlines"; render(); });
 document.getElementById("cloud-auth-button").addEventListener("click", async () => {
   if (cloudUser && window.marcaFlowCloud) {
@@ -810,6 +829,10 @@ document.getElementById("process-form").addEventListener("submit", event => {
     }
   }
   data.processes.unshift({ id: crypto.randomUUID(), ...values });
+  listPages.clients = listPages.processes = 1;
+  Object.assign(processFilters, { status: "", stage: "", className: "" });
+  query = "";
+  document.getElementById("global-search").value = "";
   save();
   event.currentTarget.reset();
   closeModal("process-modal");
@@ -836,6 +859,10 @@ document.getElementById("client-form").addEventListener("submit", event => {
     }
   }
   data.clients.push({ id: crypto.randomUUID(), ...values });
+  query = "";
+  document.getElementById("global-search").value = "";
+  listPages.processes = 1;
+  listPages.clients = Math.ceil(data.clients.length / LIST_PAGE_SIZE);
   save();
   event.currentTarget.reset();
   closeModal("client-modal");

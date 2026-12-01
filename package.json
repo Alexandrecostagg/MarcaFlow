@@ -17,6 +17,7 @@
     "backup": "node scripts/backup.js",
     "backup:upload": "node scripts/backup-r2.js",
     "monitor:production": "node scripts/monitor-production.js",
+    "benchmark:portfolio": "node scripts/benchmark-portfolio.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-marcaflow \"node --test tests/firestore.rules.mjs\"",
     "check": "npm run lint && npm test && npm run build",
     "dev:emulators": "firebase emulators:start --only auth,firestore --project demo-marcaflow",
