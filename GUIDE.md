@@ -64,7 +64,7 @@ Retorno: preservar os caches e filas pendentes; selecionar o commit anterior e s
 | Arquivos e chaves | A aplicação registra metadados; anexos originais externos e chaves administrativas exigem inventário do responsável. Chaves de ensaio não são chaves de produção. |
 | Homologação | Emulador isolado e fixtures sintéticas. Falta validar projeto remoto de homologação e suas contas. |
 | Monitoramento | `/api/health` mede liveness; build identifica commit/hash. Monitor independente, canal de alerta e atraso de backup aguardam definição. |
-| Publicação | Checks implementados; deploy explícito e confirmação de versão. Credenciais, proteção da main e liberação operacional devem ser conferidas no GitHub. |
+| Publicação | Checks implementados; deploy explícito e confirmação de versão. A main está protegida com os quatro checks obrigatórios. Credenciais e liberação operacional ainda precisam ser conferidas no GitHub. |
 | Continuidade | Fila sobrevive a falhas e recarregamentos; cache é por conta. Dispositivo, autenticação, região/plano e conexão continuam dependências da operação. |
 | Acessos e incidentes | Regras por proprietário, logs anexados à transação, links revogáveis e expiração. Recuperação/MFA administrativo e responsável por incidentes ainda precisam ser confirmados. |
 

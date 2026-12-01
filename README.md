@@ -51,7 +51,7 @@ A carteira ainda ocupa um documento Firestore; há limite preventivo de 900 KB p
 
 ## Publicação
 
-A CI executa lint, testes, build, testes Python, regras no emulador, auditoria de dependências e verificação de segredos/CSP. A publicação é uma ação explícita via `workflow_dispatch`, na `main`, com o ambiente `production`.
+A CI executa lint, testes, build, testes Python, regras no emulador, auditoria de dependências e verificação de segredos/CSP. A `main` exige PR e quatro checks do GitHub Actions: qualidade em Node 22/24, regras Firestore e segurança. A proteção também vale para administradores, bloqueia force push/exclusão e exige a branch atualizada. A publicação é uma ação explícita via `workflow_dispatch`, na `main`, com o ambiente `production`.
 
 Credenciais necessárias no GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` e `FIREBASE_SERVICE_ACCOUNT`. Valores ausentes interrompem a publicação. Nunca coloque a conta de serviço no código, no frontend ou no Git.
 
