@@ -52,6 +52,24 @@ O ensaio completo exige o emulador em `127.0.0.1:8088`: `firebase emulators:exec
 
 Para o ensaio da aplicação: abra um perfil descartável em modo local, restaure `restaurado.json` e confira clientes, processos, documentos referenciados, movimentações e financeiro. Bloqueie compartilhamento, login de produção e integrações reais durante esse ensaio. Remova os temporários em claro e encerre o ambiente descartável ao concluir. Registre tamanho, duração, cobertura e perdas aceitáveis; os testes sintéticos não estabelecem RPO/RTO de produção.
 
+### Cópia privada no R2 e agendamento local
+
+O destino preparado é o bucket dedicado `marcaflow-backups`, na mesma conta Cloudflare do site, sem domínio público, r2.dev ou binding na aplicação. Em 01/12/2026 o R2 já estava habilitado na conta, mas esse bucket não existia. A criação e o envio dependem da autorização para o destino; nenhum bucket de outro projeto é reutilizado.
+
+`npm run backup:upload -- --input copia.mfbak` apenas confere a cifra/recibo e apresenta a simulação. A opção `--execute` envia o arquivo criptografado com nome único, baixa a cópia inteira, compara tamanho/SHA-256, publica o recibo somente após essa conferência e lê o recibo de volta. JSON em claro, cópia de outro projeto e cifra inconsistente são recusados. A chave privada nunca é parâmetro dessa rotina. Após o sucesso, um arquivo local `.uploaded.json` registra a transferência, sem dados de clientes.
+
+`ops/backup-policy.example.json` e `ops/br.com.marcaflow.backup.plist.example` preparam uma execução diária às 03h15. A política vem desativada. Após autorização de destino, frequência e custo, copie a configuração para fora do Git, ajuste os caminhos e instale o LaunchAgent com o Node existente. O `launchd` usa o fuso do Mac: confira que corresponde a Belém. O Mac precisa estar disponível e conectado; tarefas durante suspensão podem ser executadas ao despertar. As sessões Firebase CLI/Wrangler devem continuar válidas. Uma trava impede execuções simultâneas; após interrupção abrupta, confira o processo antes de remover a trava.
+
+O gerador `scripts/run-scheduled-backup.js --config /caminho/backup-policy.json` só usa a chave pública, exporta Firestore/regras e transfere ao R2 com download e hash conferidos. A política preserva pelo menos sete cópias válidas e 30 dias. A limpeza está **somente em simulação**: nenhuma cópia é apagada automaticamente; o histórico pode crescer além de 30 dias. Não há uma trava de faturamento no script. A [franquia e cobrança do R2](https://developers.cloudflare.com/r2/pricing/) são compartilhadas na conta; não prometa custo zero por causa do tamanho deste projeto.
+
+`node scripts/backup-status.js --directory /caminho/Backups/MarcaFlow` detecta recibo ausente, arquivo corrompido e cópia com mais de 30 horas, sem precisar de conexão Firestore ou chave privada. O campo `remoteReceiptRecorded` significa que há registro local de uma transferência verificada; não comprova presença atual do objeto no R2. Esse verificador não é um monitor externo e não envia alertas. A simulação de retenção preserva sete cópias válidas mesmo após uma interrupção longa; não é inventário completo do bucket e não autoriza exclusões remotas.
+
+### Monitor independente do site
+
+O workflow `MarcaFlow production monitor` no GitHub Actions executa nos minutos 17 e 47 de cada hora, além de permitir execução manual. Não depende do Mac, do Cloudflare para executar o verificador, de credenciais Firebase nem da chave privada. Confere a página, `/api/health`, formato do build e rejeição HTTP 401 do agente sem login, com timeout de dez segundos por requisição. Falha de HTTP, timeout, erro de formato ou quebra da barreira de autenticação reprova a execução. Só registra estados/tempos, sem corpo das respostas.
+
+O histórico de falhas fica no Actions. Não há envio personalizado de e-mail/WhatsApp; notificações dependem das preferências do titular no GitHub e a entrega não foi comprovada. O workflow verifica liveness e endpoints públicos, sem afirmar readiness do Firestore/IA ou situação do backup. O [agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) pode atrasar ou ser desativado após 60 dias sem atividade em repositórios públicos; não é uma garantia de disponibilidade contínua. Não usa artifacts nem dependências npm, e [execuções em repositórios públicos não têm minutos faturáveis](https://docs.github.com/en/actions/how-tos/monitor-workflows/view-job-execution-time).
+
 ## Homologação e retorno
 
 A CI usa os emuladores Auth/Firestore `demo-marcaflow`. Para homologação autenticada no navegador, execute `npm run dev:emulators` e `npm run dev:homologation`, e abra `http://127.0.0.1:3400/?emulator=1`. Sem a flag explícita o frontend mantém a configuração Firebase existente. Não use credenciais reais no emulador. O modo isolado é bloqueado fora de loopback.
@@ -67,8 +85,8 @@ Retorno: preservar os caches e filas pendentes; selecionar o commit anterior e s
 | Banco e recuperação | Firestore Standard em `southamerica-east1`, free tier; PITR desativado e retenção de versões de 1h conferidos via API. Cópia completa local criptografada e ensaio real comprovados em 01/12/2026. Cópia fora do computador e rotina recorrente pendentes. |
 | Arquivos e chaves | A aplicação registra metadados; anexos originais externos e chaves administrativas exigem inventário do responsável. Chaves de ensaio não são chaves de produção. |
 | Homologação | Auth/Firestore locais com projeto fictício, SDK com duas contas/sessões e navegador autenticado validados. Não foi criado projeto remoto adicional. |
-| Monitoramento | `/api/health` mede liveness; build identifica commit/hash. Monitor independente, canal de alerta e atraso de backup aguardam definição. |
-| Publicação | Main protegida com quatro checks obrigatórios. Firebase CLI e Wrangler autenticados no projeto/conta conferidos. Publicação local explícita disponível; CI não tem segredos de deploy configurados. Deployment anterior registrado para retorno. |
+| Monitoramento | Monitor HTTP independente preparado no Actions com quatro probes e timeout; casos de falha testados. Verificador local de recibos sem chave privada e retenção em simulação. Canal/destinatário com entrega comprovada e monitor externo do backup continuam pendentes. |
+| Publicação | Versão `1eabd8d` publicada em 01/12/2026 no Pages e regras conferidas contra o checkout; PR #2 integrado com CI aprovada. Main protegida com quatro checks obrigatórios. Publicação local explícita disponível; CI não tem segredos de deploy configurados. Deployment anterior registrado para retorno. |
 | Continuidade | Fila sobrevive a falhas e recarregamentos; cache é por conta. Dispositivo, autenticação, região/plano e conexão continuam dependências da operação. |
 | Acessos e incidentes | Regras por proprietário, logs anexados à transação, links revogáveis e expiração. Recuperação/MFA administrativo e responsável por incidentes ainda precisam ser confirmados. |
 

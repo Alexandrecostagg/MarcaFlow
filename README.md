@@ -66,6 +66,12 @@ O PR de passkeys é uma evolução separada: está desabilitado e requer RP ID/o
 
 Consulte [GUIDE.md](GUIDE.md) para recuperação, homologação e pendências operacionais, e [CONTRIBUTING.md](CONTRIBUTING.md) para os checks.
 
+## Continuidade operacional
+
+O workflow `MarcaFlow production monitor` verifica endpoints públicos pelo GitHub Actions a cada 30 minutos, sem credenciais ou acesso aos clientes. `npm run monitor:production` executa a mesma conferência manualmente. Não mede readiness do banco nem o sucesso do backup.
+
+A transferência privada ao R2 está preparada em `npm run backup:upload -- --input copia.mfbak`: o padrão é simulação; `--execute` exige o destino dedicado autorizado. Faz download completo e verifica SHA-256 antes de publicar o recibo. A política de backup diário vem desativada em `ops/backup-policy.example.json`; chave privada fica fora do gerador. Retenção está em simulação, sem exclusão automática. Consulte o GUIDE para ativação, dependência do Mac, custos e limites do monitoramento.
+
 ## Fontes oficiais
 
 - [Tabela de retribuições de marcas consultada em 01/12/2026](https://www.gov.br/inpi/pt-br/servicos/marcas/NovaTabeladeRetribuiesINPI_MARCAS_Final_20_dez_25.pdf).

@@ -1,0 +1,21 @@
+name: MarcaFlow production monitor
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: marcaflow-production-monitor
+  cancel-in-progress: false
+jobs:
+  public-endpoints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - name: Conferir endpoints públicos sem credenciais
+        run: node scripts/monitor-production.js

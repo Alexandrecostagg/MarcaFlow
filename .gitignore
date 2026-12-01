@@ -19,4 +19,5 @@ public/build-info.json
 backup-private*
 *.mfbak
 *.receipt.json
+*.uploaded.json
 __pycache__/
