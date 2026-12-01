@@ -60,6 +60,7 @@ function validateJsonPayload(text) {
 }
 
 function validateMonitorReport(text) {
+  if (typeof text !== "string" || text.length > 5242880) throw new Error("Relatório inválido ou maior que 5 MB.");
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -67,6 +68,7 @@ function validateMonitorReport(text) {
     throw new Error("JSON inválido: formato incorreto.");
   }
   if (!parsed || typeof parsed !== "object") throw new Error("Relatório inválido: objeto esperado.");
+  if (!parsed.rpi || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.publicationDate || "") || Number.isNaN(Date.parse(parsed.publicationDate))) throw new Error("Relatório sem edição ou data de publicação válida.");
   if (!Array.isArray(parsed.movements)) throw new Error("Relatório inválido: campo 'movements' ausente ou inválido.");
   if (parsed.movements.length > 2000) throw new Error("Relatório com mais de 2000 movimentos.");
   for (const movement of parsed.movements) {

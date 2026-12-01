@@ -3,9 +3,9 @@
  * Integração com API de busca do INPI (pePI)
  */
 
-import { data, client } from "./store.js?v=2026.08.29";
-import { recommendedClasses, availabilityRisk, parseClasses } from "./business.js?v=2026.08.29";
-import { escapeHtml } from "./utils.js?v=2026.08.29";
+import { data, client } from "./store.js?v=2026.12.01";
+import { recommendedClasses, availabilityRisk, parseClasses } from "./business.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
 
 const INPI_SEARCH_URL = "https://busca.inpi.gov.br/pePI/";
 const INPI_API_BASE = "https://busca.inpi.gov.br/svc";
@@ -16,33 +16,13 @@ const INPI_API_BASE = "https://busca.inpi.gov.br/svc";
  * @param {string[]} classes - Classes de Nice pretendidas
  * @returns {Promise<Array>} Lista de marcas encontradas
  */
-async function searchINPI(brand, classes = []) {
-  try {
-    const params = new URLSearchParams({
-      tp: "MC", // Tipo: Marca de Produto ou Serviço
-      ni: classes.join(","), // Classes
-      nm: brand, // Nome
-      re: "T" // Texto completo
-    });
+async function searchINPI() {
+  throw new Error("Consulta automática ao INPI ainda não conectada. Use a busca oficial e registre os resultados em Disponibilidade.");
+}
 
-    const response = await fetch(`${INPI_API_BASE}/consulta?${params}`, {
-      method: "GET",
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "MarcaFlow/1.0"
-      }
-    });
-
-    if (!response.ok) {
-      throw new Error(`Erro na busca INPI: ${response.status}`);
-    }
-
-    const results = await response.json();
-    return parseSearchResults(results);
-  } catch (error) {
-    console.error("Erro na busca INPI:", error);
-    throw error;
-  }
+async function searchPortfolio(brand, classes = []) {
+  return data.processes.map(process => ({ ...process, classes: parseClasses(process.classes), owner: client(process.clientId).name }))
+    .filter(process => calculateSimilarity({ brand }, process) >= 0.4 && (!classes.length || process.classes.some(code => classes.includes(code))));
 }
 
 /**
@@ -184,7 +164,7 @@ function getRecommendation(riskCounts) {
   if (riskCounts.Médio > 0) {
     return "Risco moderado. Considere analisar as marcas semelhantes encontradas e avaliar estratégias de diferenciação.";
   }
-  return "Risco baixo. A marca parece disponível nas classes analisadas. Prosiga com a busca oficial detalhada.";
+  return "Não foram encontrados conflitos relevantes nesta carteira. Pesquise na base oficial antes de avaliar a disponibilidade.";
 }
 
 /**
@@ -197,7 +177,7 @@ function renderSearchReport(analysis) {
 
   return `
     <div class="proposal-summary">
-      <span class="badge violet">Busca Automatizada INPI</span>
+      <span class="badge violet">Comparação com a carteira</span>
       <h3>${escapeHtml(analysis.brand)}</h3>
       <p class="subtle">Classes: ${escapeHtml(analysis.classes.join(", "))}</p>
       
@@ -253,10 +233,10 @@ function handleAutomatedSearch(event) {
 
   if (searchForm) searchForm.style.display = "none";
   if (resultContainer) {
-    resultContainer.innerHTML = '<div class="empty">Realizando busca na base do INPI...</div>';
+    resultContainer.innerHTML = '<div class="empty">Comparando com a carteira deste usuário...</div>';
   }
 
-  searchINPI(brand, classes)
+  searchPortfolio(brand, classes)
     .then(results => {
       const analysis = analyzeResults(brand, classes, results);
       if (resultContainer) {
@@ -284,6 +264,7 @@ function handleAutomatedSearch(event) {
 
 export {
   searchINPI,
+  searchPortfolio,
   parseSearchResults,
   calculateSimilarity,
   levenshteinDistance,

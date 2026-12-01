@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import re
 import subprocess
 import sys
@@ -26,7 +27,7 @@ def digits(value: object) -> str:
 
 def parse_date(value: Optional[str]) -> date:
     if not value:
-        return date.today()
+        raise ValueError("Data da revista ausente; prazos não serão calculados.")
     for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(value, fmt).date()
@@ -76,7 +77,7 @@ def newest_xml() -> Path:
 
 def parse_rpi(xml_path: Path, portfolio: dict[str, dict]) -> dict:
     rpi_number = ""
-    publication_date = date.today()
+    publication_date = None
     total_processes = 0
     matched_processes = set()
     movements = []
@@ -122,10 +123,18 @@ def parse_rpi(xml_path: Path, portfolio: dict[str, dict]) -> dict:
                 movements.append(movement)
         element.clear()
 
+    if not rpi_number or publication_date is None:
+        raise ValueError("XML sem identificação e data da revista.")
+    digest = hashlib.sha256()
+    with xml_path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
     return {
         "rpi": rpi_number or xml_path.stem,
         "publicationDate": publication_date.isoformat(),
         "xml": str(xml_path),
+        "sourceSha256": digest.hexdigest(),
+        "officialPortal": "https://revistas.inpi.gov.br/rpi/",
         "totalProcesses": total_processes,
         "trackedProcesses": len(portfolio),
         "matchedProcesses": len(matched_processes),

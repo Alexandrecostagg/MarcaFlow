@@ -110,22 +110,25 @@ async function verifyFirebaseToken(request) {
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!token) throw new Error("missing-token");
 
-  const [headerPart, payloadPart, signaturePart] = token.split(".");
-  if (!headerPart || !payloadPart || !signaturePart) throw new Error("malformed-token");
+  const parts = token.split(".");
+  const [headerPart, payloadPart, signaturePart] = parts;
+  if (parts.length !== 3 || !headerPart || !payloadPart || !signaturePart) throw new Error("malformed-token");
 
   const header = decodeJwtPart(headerPart);
   const payload = decodeJwtPart(payloadPart);
   const now = Math.floor(Date.now() / 1000);
   const issuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
 
+  if (header.alg !== "RS256" || typeof header.kid !== "string") throw new Error("invalid-algorithm");
   if (payload.aud !== FIREBASE_PROJECT_ID) throw new Error("invalid-audience");
   if (payload.iss !== issuer) throw new Error("invalid-issuer");
-  if (!payload.sub || typeof payload.sub !== "string") throw new Error("invalid-subject");
-  if (payload.exp <= now || payload.iat > now + 60) throw new Error("invalid-time");
+  if (!payload.sub || typeof payload.sub !== "string" || payload.sub.length > 128) throw new Error("invalid-subject");
+  if (!Number.isSafeInteger(payload.exp) || !Number.isSafeInteger(payload.iat) || payload.exp <= now || payload.iat > now + 60 || payload.exp <= payload.iat) throw new Error("invalid-time");
 
   const response = await fetch(FIREBASE_CERTS_URL, {
     headers: { accept: "application/json" },
-    cf: { cacheTtl: 3600, cacheEverything: true }
+    cf: { cacheTtl: 3600, cacheEverything: true },
+    signal: AbortSignal.timeout(10000)
   });
   if (!response.ok) throw new Error("jwks-unavailable");
   const jwks = await response.json();
@@ -241,7 +244,21 @@ export async function onRequestPost(context) {
 
   let payload;
   try {
-    payload = await request.json();
+    // Content-Length pode estar ausente ou incorreto: limitar os bytes efetivos.
+    const reader = request.body?.getReader();
+    const chunks = [];
+    let bytes = 0;
+    if (reader) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 12000) { await reader.cancel(); return json({ error: "Payload muito grande." }, 413); }
+        chunks.push(value);
+      }
+    }
+    payload = JSON.parse(await new Blob(chunks).text());
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid-payload");
   } catch {
     return json({ error: "JSON invalido." }, 400);
   }
@@ -276,6 +293,7 @@ export async function onRequestPost(context) {
       authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
       "content-type": "application/json"
     },
+    signal: AbortSignal.timeout(20000),
     body: JSON.stringify({
       model,
       messages: [
@@ -296,11 +314,12 @@ export async function onRequestPost(context) {
       max_tokens: 900,
       stream: false
     })
-  });
+  }).catch(() => null);
 
+  if (!deepseekResponse) return json({ error: "O serviço de IA está temporariamente indisponível.", fallback: true, sources }, 503);
   const result = await deepseekResponse.json().catch(() => ({}));
   if (!deepseekResponse.ok) {
-    return json({ error: result.error?.message || "Falha ao chamar DeepSeek.", fallback: true, sources }, deepseekResponse.status);
+    return json({ error: "Não foi possível consultar o serviço de IA.", fallback: true, sources }, deepseekResponse.status);
   }
 
   const answer = extractText(result);

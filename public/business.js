@@ -1,5 +1,5 @@
-import { iso, data } from "./store.js?v=2026.08.29";
-import { flowStageByStatus } from "./utils.js?v=2026.08.29";
+import { iso, data, client } from "./store.js?v=2026.12.01";
+import { flowStageByStatus } from "./utils.js?v=2026.12.01";
 
 const today = new Date();
 
@@ -190,10 +190,14 @@ function addDays(value, amount) {
 }
 
 function brToIso(value) {
-  if (!value) return iso();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  const [day, month, year] = value.split("/");
-  return `${year}-${month}-${day}`;
+  if (!value) throw new Error("Data de publicação ausente; prazos não serão calculados.");
+  let normalized = value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [day, month, year] = value.split("/");
+    normalized = `${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || new Date(`${normalized}T12:00:00Z`).toISOString().slice(0, 10) !== normalized) throw new Error("Data de publicação inválida.");
+  return normalized;
 }
 
 export {

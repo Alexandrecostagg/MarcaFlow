@@ -1,4 +1,4 @@
-import { data, client, processById, save, setData, ensureCollections, iso } from "./store.js?v=2026.08.29";
+import { data, client, processById, save, ensureCollections, iso, workspaceSession, legacyWorkspace } from "./store.js?v=2026.12.01";
 import {
   flowStageByStatus, funnelStages, riskLabels,
   formatDate, daysUntil, statusTone, urgentProcesses,
@@ -7,9 +7,9 @@ import {
   discountCategoryOptions, discountStatusBadge,
   classByCode, classAffinity, recommendedClasses, calculateEstimate,
   availabilityRisk, parseClasses, filterProcesses, addDays, OFFICIAL_FEES
-} from "./business.js?v=2026.08.29";
-import { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources } from "./views.js?v=2026.08.29";
-import { escapeHtml, openModal, closeModal, sanitizeAgentInput, showCloudError } from "./utils.js?v=2026.08.29";
+} from "./business.js?v=2026.12.01";
+import { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources } from "./views.js?v=2026.12.01";
+import { escapeHtml, openModal, closeModal, sanitizeAgentInput, downloadJson } from "./utils.js?v=2026.12.01";
 import {
   answerQuestion, agentIntro, renderAgentAnswer,
   agentProcessPayload, answerQuestionWithBackend,
@@ -17,20 +17,20 @@ import {
   brandOptionsFor, availabilityDecision, feePaymentPlan,
   bindAgentAnswerEvents, clientUpdateForMovement, copyClientUpdate,
   parseAvailabilityCandidates
-} from "./agent.js?v=2026.08.29";
-import { dispatchRule, importPortfolio, importMonitorReportJson, importRpiXml, exportTrackedPortfolio } from "./imports.js?v=2026.08.29";
-import { searchINPI, analyzeResults, renderSearchReport, handleAutomatedSearch, INPI_SEARCH_URL } from "./search.js?v=2026.08.29";
-import { checkUpcomingAlerts, renderAlertsPanel, alertsView, requestNotificationPermission, startAlertChecker } from "./alerts.js?v=2026.08.29";
-import { calculateGRUForRegistration, calculateGRUForRenewal, renderGRUPanel, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.08.29";
-import { analyzeAllAgainstTarget, renderAnteriorityReport } from "./antteriority.js?v=2026.08.29";
-import { petitionsView, showPetitionForm, handlePetitionSubmit } from "./petitions.js?v=2026.08.29";
-import { generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink } from "./client-dashboard.js?v=2026.08.29";
-import { syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus } from "./emarcas.js?v=2026.08.29";
-import { addHonorario, addFatura, addGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData } from "./financial.js?v=2026.08.29";
-import { generateProcessReport, generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.08.29";
-import A11y from "./a11y.js?v=2026.08.29";
-import Analytics from "./analytics.js?v=2026.08.29";
-import Backup from "./backup.js?v=2026.08.29";
+} from "./agent.js?v=2026.12.01";
+import { dispatchRule, importPortfolio, importMonitorReportJson, importRpiXml, exportTrackedPortfolio } from "./imports.js?v=2026.12.01";
+import { searchINPI, analyzeResults, renderSearchReport, handleAutomatedSearch, INPI_SEARCH_URL } from "./search.js?v=2026.12.01";
+import { checkUpcomingAlerts, renderAlertsPanel, alertsView, requestNotificationPermission, startAlertChecker, bindAlertActions } from "./alerts.js?v=2026.12.01";
+import { calculateGRUForRegistration, calculateGRUForRenewal, renderGRUPanel, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
+import { analyzeAllAgainstTarget, renderAnteriorityReport } from "./antteriority.js?v=2026.12.01";
+import { petitionsView, showPetitionForm, handlePetitionSubmit } from "./petitions.js?v=2026.12.01";
+import { generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink, revokeClientLinks } from "./client-dashboard.js?v=2026.12.01";
+import { syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus } from "./emarcas.js?v=2026.12.01";
+import { addHonorario, addFatura, addGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData, bindFinancialEvents } from "./financial.js?v=2026.12.01";
+import { generateProcessReport, generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
+import A11y from "./a11y.js?v=2026.12.01";
+import Analytics from "./analytics.js?v=2026.12.01";
+import Backup from "./backup.js?v=2026.12.01";
 
 // Expor para uso global
 window.searchINPI = searchINPI;
@@ -78,15 +78,14 @@ window.saveReportHTML = saveReportHTML;
 let view = "dashboard";
 let query = "";
 let cloudUser = null;
-let cloudSaveTimer = null;
 let availabilityPrefill = null;
 let editingProcessId = null;
 let editingClientId = null;
 let editingDocumentId = null;
 
 window.data = data;
-window.view = view;
-window.query = query;
+Object.defineProperty(window, "view", { configurable: true, get: () => view, set: next => { view = next; } });
+Object.defineProperty(window, "query", { configurable: true, get: () => query, set: next => { query = next; } });
 window.save = save;
 window.processById = processById;
 window.client = client;
@@ -97,39 +96,55 @@ function updateCloudUi() {
   const label = document.getElementById("cloud-auth-label");
   const dot = document.querySelector(".cloud-dot");
   if (!label || !dot) return;
-  label.textContent = cloudUser ? "Sincronizado" : "Modo local";
-  dot.classList.toggle("online", Boolean(cloudUser));
+  const status = workspaceSession.status;
+  const labels = { local: "Modo local", loading: "Carregando conta…", pending: "Alterações pendentes", saving: "Salvando…", synced: "Sincronizado", offline: "Sem sincronização", conflict: "Conflito de versões", error: "Verificar sincronização" };
+  label.textContent = labels[status] || "Modo local";
+  dot.classList.toggle("online", status === "synced");
+  document.getElementById("cloud-auth-button").setAttribute("aria-label", cloudUser ? "Sair da conta" : "Entrar para sincronizar dados");
+  const locked = ["loading", "conflict", "error"].includes(status);
+  document.getElementById("app-view").inert = locked;
+  document.getElementById("open-process-modal").disabled = locked;
+  document.getElementById("restore-data").disabled = locked;
+  const notice = document.getElementById("sync-notice");
+  notice.hidden = !["loading", "pending", "saving", "offline", "conflict", "error"].includes(status);
+  const messages = {
+    loading: "Carregando os dados desta conta. Aguarde para editar.",
+    pending: "Alterações salvas neste navegador, aguardando confirmação da nuvem.",
+    saving: "Enviando alterações para a nuvem…",
+    offline: "A sincronização está indisponível. As alterações locais serão reenviadas quando a conexão voltar.",
+    conflict: "Outra sessão alterou esta carteira. Exporte suas alterações antes de carregar a versão da nuvem.",
+    error: "Não foi possível salvar com segurança. Exporte os dados e verifique o acesso ou o espaço do navegador."
+  };
+  document.getElementById("sync-message").textContent = messages[status] || "";
+  document.getElementById("use-cloud-version").hidden = status !== "conflict";
+  document.getElementById("retry-sync").hidden = !cloudUser || ["loading", "saving"].includes(status);
+  document.getElementById("legacy-data-notice").hidden = !localStorage.getItem("marcaflow-v1");
+  const drafts = workspaceSession.pendingDrafts();
+  document.getElementById("pending-drafts-notice").hidden = drafts.length === 0;
+  document.getElementById("pending-draft-select").innerHTML = drafts.map(draft => `<option value="${escapeHtml(draft.id)}">${escapeHtml(draft.savedAt || "Sem data")} — ${draft.payload.processes.length} processo(s)</option>`).join("");
 }
 
-async function loadCloudWorkspace() {
-  if (!cloudUser || !window.marcaFlowCloud) return;
-  try {
-    const remote = await window.marcaFlowCloud.loadWorkspace();
-    if (remote) {
-      loadingCloudData = true;
-      setData(remote);
-      ensureCollections();
-      localStorage.setItem("marcaflow-v1", JSON.stringify(data));
-      loadingCloudData = false;
-      render();
-      return;
-    }
-    await window.marcaFlowCloud.saveWorkspace(data);
-  } catch (error) {
-    loadingCloudData = false;
-    showCloudError(error);
-  }
+async function changeAccount(user) {
+  cloudUser = user;
+  editingProcessId = editingClientId = editingDocumentId = null;
+  currentGRUProcess = null;
+  view = "dashboard"; query = "";
+  document.getElementById("global-search").value = "";
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  document.querySelectorAll("dialog form").forEach(form => form.reset());
+  await workspaceSession.start(user?.uid || null);
+  if (workspaceSession.ready) Backup.checkAndBackup();
+  updateCloudUi();
 }
 
-let loadingCloudData = false;
 let currentGRUProcess = null;
 let currentAntteriorityBrand = "";
 let currentAntteriorityClasses = [];
 
 function emarcasView() {
   return `
-    <div class="page-head"><div><h2>Integração com e-Marcas</h2><p>Sincronize dados com o sistema oficial do INPI.</p></div></div>
-    <div class="notice">A integração com e-Marcas permite sincronizar status de processos automaticamente. Em produção, esta funcionalidade se conecta à API oficial do INPI.</div>
+    <div class="page-head"><div><h2>Consulta no e-Marcas</h2><p>Acesse o portal oficial e registre as atualizações na carteira.</p></div></div>
+    <div class="notice">A sincronização automática com e-Marcas ainda não está conectada. Use o Monitor RPI para importar publicações oficiais.</div>
     ${renderSyncPanel()}
   `;
 }
@@ -140,7 +155,7 @@ function antteriorityView() {
     <div class="notice">Esta análise usa algoritmos de similaridade fonética, visual e conceitual para identificar riscos de conflito entre marcas na sua carteira.</div>
     <section class="diagnosis-grid" style="margin-top:15px">
       <article class="panel"><div class="panel-header"><div><h3>Marca para analisar</h3><p>Informe a marca e classes que deseja comparar</p></div></div><div class="panel-body">
-        <form id="antteriority-form" class="agent-form" onsubmit="handleAntterioritySearch(event)">
+        <form id="antteriority-form" class="agent-form">
           <div class="form-grid">
             <label><span>Marca alvo</span><input required name="brand" placeholder="Ex.: AURORA" /></label>
             <label><span>Classes alvo</span><input required name="classes" placeholder="Ex.: 25, 35" /></label>
@@ -163,13 +178,13 @@ function handleAntterioritySearch(event) {
   resultContainer.innerHTML = '<div class="empty">Analisando...</div>';
   
   const analysis = analyzeAllAgainstTarget(brand, classes);
-  resultContainer.innerHTML = renderAntteriorityReport(analysis);
+  resultContainer.innerHTML = renderAnteriorityReport(analysis);
 }
 
 function gruView() {
   if (!currentGRUProcess) {
     return `
-      <div class="page-head"><div><h2>Gerar GRU</h2><p>Emita a Guia da Receita Federal para pagamento de taxas no INPI.</p></div></div>
+      <div class="page-head"><div><h2>Preparar emissão da GRU</h2><p>Estime a taxa e acesse o portal oficial para emitir a Guia de Recolhimento da União.</p></div></div>
       <div class="notice">Selecione um processo na lista de Processos para gerar a GRU.</div>
       <div class="page-actions" style="margin-top: 15px;">
         <button class="primary-button" data-go="processes">Ir para Processos →</button>
@@ -192,16 +207,16 @@ function gruView() {
 function searchView() {
   const latest = data.availabilityChecks[0];
   return `
-    <div class="page-head"><div><h2>Busca Prévia Automatizada</h2><p>Pesquisa automática na base do INPI com análise de risco.</p></div><a class="link-button" href="${INPI_SEARCH_URL}" target="_blank" rel="noreferrer">Abrir busca oficial ↗</a></div>
-    <div class="notice">A busca automatizada utiliza a API do INPI para encontrar marcas semelhantes. Os resultados são uma triagem operacional e não substituem a análise especializada.</div>
+    <div class="page-head"><div><h2>Busca na carteira</h2><p>Compare com os processos desta conta e complete a pesquisa no portal do INPI.</p></div><a class="link-button" href="${INPI_SEARCH_URL}" target="_blank" rel="noreferrer">Abrir busca oficial ↗</a></div>
+    <div class="notice">Esta comparação usa apenas a sua carteira. Depois de pesquisar na base oficial, registre os resultados em Disponibilidade para a triagem de risco.</div>
     <section class="diagnosis-grid" style="margin-top:15px">
       <article class="panel"><div class="panel-header"><div><h3>Pesquisar marca</h3><p>Informe a marca e as classes de Nice pretendidas</p></div></div><div class="panel-body">
-        <form id="automated-search-form" class="agent-form" onsubmit="window.handleAutomatedSearch(event)">
+        <form id="automated-search-form" class="agent-form">
           <div class="form-grid">
             <label><span>Marca pretendida</span><input required name="brand" placeholder="Ex.: AURORA" /></label>
             <label><span>Classes pretendidas</span><input required name="classes" placeholder="Ex.: 25, 35" /></label>
           </div>
-          <button class="primary-button" type="submit">Buscar no INPI</button>
+          <button class="primary-button" type="submit">Comparar com a carteira</button>
         </form>
       </div></article>
       <article class="panel"><div class="panel-header"><div><h3>Resultado da busca</h3><p>Análise de risco e recomendação</p></div></div><div class="panel-body" id="automated-search-result">${latest ? latest.brand ? `Última busca: ${escapeHtml(latest.brand)}` : '' : '<div class="empty">Realize uma busca para ver os resultados.</div>'}</div></article>
@@ -523,7 +538,7 @@ function showDetails(id) {
       <button class="primary-button" id="edit-process-btn">✎ Editar</button>
       <button class="danger-button" id="delete-process-btn">Excluir</button>
       ${item.status === "Preparação" || item.status === "Protocolado" ? `<button class="secondary-button" id="open-gru-modal">🧾 Gerar GRU</button>` : ""}
-      <button class="secondary-button" id="open-client-dashboard">👤 Dashboard Cliente</button>
+      <button class="secondary-button" id="open-client-dashboard">Compartilhar acompanhamento por 24h</button><button class="secondary-button" id="revoke-client-links">Revogar links do cliente</button>
       <button class="secondary-button" id="open-report-modal">📄 Gerar Relatório</button>
     </div>`;
   openModal("detail-modal");
@@ -551,7 +566,7 @@ function showDetails(id) {
     gruButton.addEventListener("click", () => {
       closeModal("detail-modal");
       window.view = "gru";
-      window.currentGRUProcess = item;
+      currentGRUProcess = item;
       window.render();
     });
   }
@@ -559,17 +574,22 @@ function showDetails(id) {
   // Handler para botão de dashboard do cliente
   const dashboardButton = document.getElementById("open-client-dashboard");
   if (dashboardButton) {
-    dashboardButton.addEventListener("click", () => {
-      const clientData = client(item.clientId);
-      const link = generateClientLink(item.clientId);
-      closeModal("detail-modal");
-      navigator.clipboard.writeText(link).then(() => {
-        alert("Link do dashboard copiado! Envie ao cliente.");
-      }).catch(() => {
-        window.prompt("Copie o link do dashboard:", link);
-      });
+    dashboardButton.addEventListener("click", async () => {
+      dashboardButton.disabled = true;
+      try {
+        const link = await generateClientLink(item.clientId);
+        closeModal("detail-modal");
+        try { await navigator.clipboard.writeText(link); alert("Link copiado! O acompanhamento é uma cópia do status atual, válida por 24 horas."); }
+        catch { window.prompt("Copie o link de acompanhamento (válido por 24 horas):", link); }
+      } catch (error) { alert(error.message); }
+      finally { dashboardButton.disabled = false; }
     });
   }
+  document.getElementById("revoke-client-links")?.addEventListener("click", async () => {
+    if (!confirm("Revogar os links de acompanhamento deste cliente?")) return;
+    try { await revokeClientLinks(item.clientId); alert("Links revogados."); }
+    catch (error) { alert(error.message); }
+  });
   
   // Handler para botão de relatório
   const reportButton = document.getElementById("open-report-modal");
@@ -616,9 +636,20 @@ function render() {
   document.querySelectorAll(".nav-item[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
   document.getElementById("alert-count").textContent = urgentProcesses().length;
   bindViewEvents();
+  updateCloudUi();
 }
 
 function bindViewEvents() {
+  document.querySelectorAll("[data-petition-type]").forEach(button => button.addEventListener("click", () => showPetitionForm(button.dataset.petitionType)));
+  if (view === "gru" && currentGRUProcess) {
+    const details = calculateGRUForRegistration(currentGRUProcess);
+    document.getElementById("download-gru-pdf")?.addEventListener("click", () => handleDownloadGRUPDF(details));
+    document.getElementById("copy-gru-details")?.addEventListener("click", () => handleCopyGRUDetails(details));
+  }
+  if (view === "alerts") bindAlertActions();
+  document.getElementById("antteriority-form")?.addEventListener("submit", handleAntterioritySearch);
+  document.getElementById("automated-search-form")?.addEventListener("submit", handleAutomatedSearch);
+  if (view === "financial") bindFinancialEvents();
   document.querySelectorAll(".process-row").forEach(row => row.addEventListener("click", () => showDetails(row.dataset.id)));
   document.querySelectorAll("[data-go]").forEach(button => button.addEventListener("click", () => { view = button.dataset.go; render(); }));
   document.getElementById("page-new-process")?.addEventListener("click", () => showProcessForm());
@@ -661,13 +692,19 @@ function selectRpiFile() { document.getElementById("rpi-file-input").click(); }
 function selectMonitorReport() { document.getElementById("monitor-report-input").click(); }
 function selectPortfolioImport() { document.getElementById("portfolio-import-input").click(); }
 
-document.querySelectorAll(".nav-item[data-view]").forEach(button => button.addEventListener("click", () => { view = button.dataset.view; render(); }));
+document.querySelectorAll(".nav-item[data-view]").forEach(button => button.addEventListener("click", () => {
+  view = button.dataset.view; render();
+  document.querySelector(".sidebar").classList.remove("open");
+  document.getElementById("mobile-menu-toggle").setAttribute("aria-expanded", "false");
+}));
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => closeModal(button.dataset.close)));
 document.getElementById("open-process-modal").addEventListener("click", () => showProcessForm());
 document.getElementById("global-search").addEventListener("input", event => { query = event.target.value; render(); });
 document.getElementById("notification-button").addEventListener("click", () => { view = "deadlines"; render(); });
 document.getElementById("cloud-auth-button").addEventListener("click", async () => {
   if (cloudUser && window.marcaFlowCloud) {
+    await workspaceSession.flush();
+    if (workspaceSession.snapshot()?.pending && !confirm("Há alterações salvas apenas neste navegador. Elas continuarão disponíveis nesta conta neste dispositivo. Sair agora?")) return;
     await window.marcaFlowCloud.logout();
     return;
   }
@@ -689,11 +726,33 @@ document.getElementById("login-form").addEventListener("submit", async event => 
   }
 });
 window.addEventListener("marcaflow:auth", async event => {
-  cloudUser = event.detail.user;
-  updateCloudUi();
-  if (cloudUser) await loadCloudWorkspace();
+  await changeAccount(event.detail.user);
 });
 window.addEventListener("marcaflow:cloud-ready", updateCloudUi);
+window.addEventListener("marcaflow:workspace", () => { ensureCollections(); render(); });
+window.addEventListener("marcaflow:sync", updateCloudUi);
+window.addEventListener("marcaflow:storage-error", event => { alert(event.detail.error.message); });
+window.addEventListener("online", () => { void workspaceSession.refresh(); });
+window.addEventListener("storage", updateCloudUi);
+window.addEventListener("beforeunload", event => {
+  if (workspaceSession.snapshot()?.pending) { event.preventDefault(); event.returnValue = ""; }
+});
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void workspaceSession.refresh(); });
+document.getElementById("retry-sync").addEventListener("click", async () => { await workspaceSession.refresh(); await workspaceSession.flush(); });
+document.getElementById("use-cloud-version").addEventListener("click", async () => {
+  if (!confirm("Um backup das suas alterações será baixado. Depois, a carteira será substituída pela versão da nuvem. Continuar?")) return;
+  downloadJson(data, `marcaflow-alteracoes-locais-${iso()}.json`);
+  await workspaceSession.refresh({ discardPending: true });
+});
+document.getElementById("export-legacy-data").addEventListener("click", () => {
+  try { downloadJson(legacyWorkspace(), `marcaflow-dados-anteriores-${iso()}.json`); }
+  catch (error) { alert(`Não foi possível recuperar os dados anteriores: ${error.message}`); }
+});
+document.getElementById("export-pending-draft").addEventListener("click", () => {
+  const id = document.getElementById("pending-draft-select").value;
+  const draft = workspaceSession.pendingDrafts().find(item => item.id === id);
+  if (draft) downloadJson({ format: "marcaflow-backup", version: 2, workspace: draft.payload }, `marcaflow-rascunho-${iso()}.json`);
+});
 document.getElementById("rpi-file-input").addEventListener("change", async event => {
   const file = event.target.files[0];
   if (!file) return;
@@ -716,18 +775,15 @@ document.getElementById("portfolio-import-input").addEventListener("change", asy
   event.target.value = "";
 });
 document.getElementById("export-data").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = Object.assign(document.createElement("a"), { href: url, download: `marcaflow-backup-${iso()}.json` });
-  link.click();
-  URL.revokeObjectURL(url);
+  Backup.exportWorkspace();
 });
 document.getElementById("restore-data").addEventListener("click", () => document.getElementById("backup-restore-input").click());
 document.getElementById("backup-restore-input").addEventListener("change", async event => {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    await Backup.importWorkspace(await file.text());
+    const restored = await Backup.importWorkspace(await file.text());
+    if (!restored) return;
     alert("Backup restaurado com sucesso.");
     render();
   } catch (error) {
@@ -846,13 +902,16 @@ render();
 A11y.init();
 A11y.addAriaLabels();
 A11y.enableKeyboardShortcuts();
-Analytics.init();
+// Telemetria opt-in: não acumular eventos de contas distintas no navegador.
+Analytics.enabled = false;
 Backup.init();
+if (window.marcaFlowCloud?.auth.currentUser) void changeAccount(window.marcaFlowCloud.auth.currentUser);
 
 // Mobile menu toggle
 document.getElementById('mobile-menu-toggle')?.addEventListener('click', () => {
   const sidebar = document.querySelector('.sidebar');
   sidebar.classList.toggle('open');
+  document.getElementById('mobile-menu-toggle').setAttribute('aria-expanded', String(sidebar.classList.contains('open')));
 });
 
 // Close menu when clicking outside
@@ -864,6 +923,14 @@ document.addEventListener('click', (e) => {
       !sidebar.contains(e.target) && 
       !toggle.contains(e.target)) {
     sidebar.classList.remove('open');
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && document.querySelector(".sidebar").classList.contains("open")) {
+    document.querySelector(".sidebar").classList.remove("open");
+    const toggle = document.getElementById("mobile-menu-toggle");
+    toggle.setAttribute("aria-expanded", "false"); toggle.focus();
   }
 });
 

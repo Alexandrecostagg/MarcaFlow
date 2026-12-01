@@ -3,8 +3,8 @@
  * Biblioteca de petições padronizadas com preenchimento automático
  */
 
-import { data, client, save } from "./store.js?v=2026.08.29";
-import { escapeHtml } from "./utils.js?v=2026.08.29";
+import { data, client, save } from "./store.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
 
 const PETITION_TYPES = {
   "manifestacao_oposicao": {
@@ -319,7 +319,7 @@ function renderPetitionForm(type) {
   }).join("");
 
   return `
-    <form id="petition-form-${type}" class="agent-form" onsubmit="handlePetitionSubmit(event, '${type}')">
+    <form id="petition-form-${type}" class="agent-form">
       ${fields}
       <button class="primary-button" type="submit">Gerar Petição</button>
     </form>
@@ -388,7 +388,7 @@ function petitionsView() {
       <div class="panel-header"><div><h3>${escapeHtml(value.name)}</h3><span class="badge blue">${escapeHtml(value.category)}</span></div></div>
       <div class="panel-body">
         <p>${escapeHtml(value.description)}</p>
-        <button class="primary-button" onclick="showPetitionForm('${key}')">Usar Template</button>
+        <button class="primary-button" data-petition-type="${key}">Usar Template</button>
         <div id="petition-form-container-${key}" style="margin-top: 15px;"></div>
       </div>
     </article>
@@ -409,6 +409,7 @@ function showPetitionForm(type) {
   const container = document.getElementById(`petition-form-container-${type}`);
   if (container) {
     container.innerHTML = renderPetitionForm(type);
+    document.getElementById(`petition-form-${type}`).addEventListener("submit", event => handlePetitionSubmit(event, type));
   }
 }
 

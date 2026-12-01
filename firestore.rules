@@ -1,35 +1,75 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Workspace isolado por usuário (SaaS): cada usuário só acessa o próprio.
-    match /users/{userId}/workspaces/{workspaceId} {
-      allow read, write: if request.auth != null
-                         && request.auth.uid == userId;
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function validWorkspace(d) {
+      return d.keys().hasOnly(['ownedBy', 'payload', 'revision', 'updatedAt'])
+        && d.payload is map
+        && d.payload.keys().hasAll(['clients', 'processes', 'documents', 'movements', 'imports', 'diagnoses', 'availabilityChecks', 'financial'])
+        && d.payload.keys().hasOnly(['clients', 'processes', 'documents', 'movements', 'imports', 'diagnoses', 'availabilityChecks', 'financial', 'alertConfig'])
+        && d.payload.clients is list && d.payload.clients.size() <= 5000
+        && d.payload.processes is list && d.payload.processes.size() <= 5000
+        && d.payload.documents is list && d.payload.documents.size() <= 5000
+        && d.payload.movements is list && d.payload.movements.size() <= 5000
+        && d.payload.imports is list && d.payload.imports.size() <= 5000
+        && d.payload.diagnoses is list && d.payload.diagnoses.size() <= 5000
+        && d.payload.availabilityChecks is list && d.payload.availabilityChecks.size() <= 5000
+        && d.payload.financial is map
+        && d.payload.financial.keys().hasOnly(['honorarios', 'faturas', 'grus', 'expenses'])
+        && d.payload.financial.honorarios is list && d.payload.financial.honorarios.size() <= 5000
+        && d.payload.financial.faturas is list && d.payload.financial.faturas.size() <= 5000
+        && d.payload.financial.grus is list && d.payload.financial.grus.size() <= 5000
+        && d.payload.financial.expenses is list && d.payload.financial.expenses.size() <= 5000
+        && d.revision is int && d.updatedAt == request.time;
     }
-
-    // Coleção legada de workspaces compartilhados: mantida apenas para
-    // compatibilidade, restrita ao dono do workspace (campo ownedBy).
-    match /workspaces/{workspaceId} {
-      allow read, update: if request.auth != null
-                          && request.auth.uid == resource.data.ownedBy;
-      allow create: if request.auth != null
-                    && request.auth.uid == request.resource.data.ownedBy;
+    match /users/{uid}/workspaces/{workspaceId} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && workspaceId == 'principal'
+        && request.resource.data.ownedBy == uid
+        && request.resource.data.revision == 1 && validWorkspace(request.resource.data);
+      allow update: if owner(uid) && workspaceId == 'principal'
+        && request.resource.data.ownedBy == uid
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && validWorkspace(request.resource.data);
       allow delete: if false;
     }
-
-    match /audit_logs/{logId} {
-      allow read: if request.auth != null
-                  && (request.auth.uid == resource.data.userId
-                      || request.auth.uid == "principal");
-      allow write: if request.auth != null
-                   && request.auth.uid == request.resource.data.userId;
+    // A coleção antiga permanece privada e disponível apenas para leitura/migração explícita.
+    match /workspaces/{workspaceId} {
+      allow read: if owner(resource.data.ownedBy);
+      allow write: if false;
     }
-
-    match /users/{userId}/settings/{settingId} {
-      allow read, write: if request.auth != null
-                         && (request.auth.uid == userId
-                             || request.auth.uid == "principal");
+    match /audit_logs/{logId} {
+      allow read: if owner(resource.data.userId);
+      allow create: if owner(request.resource.data.userId)
+        && request.resource.data.keys().hasOnly(['userId', 'action', 'timestamp', 'revision', 'processCount', 'clientCount'])
+        && request.resource.data.action == 'workspace.save'
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.revision == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/workspaces/principal).data.revision;
+      allow update, delete: if false;
+    }
+    match /users/{uid}/settings/{settingId} {
+      allow read, write: if owner(uid);
+    }
+    match /client_portals/{tokenHash} {
+      // Links de 256 bits, sem listagem pública; validade verificada no servidor.
+      allow get: if owner(resource.data.ownedBy) || resource.data.expiresAt > request.time;
+      allow list: if false;
+      allow create: if request.auth != null
+        && tokenHash.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['ownedBy', 'payload', 'createdAt', 'expiresAt'])
+        && request.resource.data.ownedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(7, 'd')
+        && request.resource.data.payload is map
+        && request.resource.data.payload.keys().hasOnly(['clientName', 'processes'])
+        && request.resource.data.payload.clientName is string
+        && request.resource.data.payload.clientName.size() <= 200
+        && request.resource.data.payload.processes is list
+        && request.resource.data.payload.processes.size() <= 100;
+      allow update: if false;
+      allow delete: if owner(resource.data.ownedBy);
     }
   }
 }

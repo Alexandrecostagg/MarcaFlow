@@ -4,16 +4,18 @@
   "description": "Ferramenta completa para gestão de marcas no INPI",
   "main": "public/main.js",
   "scripts": {
-    "test": "node tests/run.js",
-    "test:watch": "node tests/run.js --watch",
-    "test:ci": "node tests/run.js --ci",
-    "lint": "eslint public/**/*.js",
-    "build": "echo 'Build complete'",
-    "dev": "npx serve public -l 3000",
+    "test": "node tests/run.js && node --test tests/*.test.js",
+    "test:watch": "node --test --watch tests/*.test.js",
+    "test:ci": "npm test",
+    "lint": "eslint public functions scripts tests eslint.config.js",
+    "build": "node scripts/build.js",
+    "dev": "node scripts/serve.js",
     "deploy": "node scripts/deploy.js",
-    "deploy:cloudflare": "wrangler pages deploy public/",
-    "deploy:firebase": "firebase deploy",
-    "backup": "node scripts/backup.js"
+    "deploy:cloudflare": "npm run deploy",
+    "deploy:firebase": "firebase deploy --only firestore:rules --project marcaflow-inpi",
+    "backup": "node scripts/backup.js",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-marcaflow \"node --test tests/firestore.rules.mjs\"",
+    "check": "npm run lint && npm test && npm run build"
   },
   "keywords": [
     "marca",
@@ -25,7 +27,20 @@
   "author": "MarcaFlow Team",
   "license": "MIT",
   "devDependencies": {
-    "eslint": "^8.50.0"
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "eslint": "^10.16.0",
+    "firebase": "^12.7.0",
+    "firebase-tools": "^15.23.0",
+    "globals": "^17.15.0",
+    "jsdom": "^31.0.1",
+    "wrangler": "^4.118.0"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7",
+    "ws": "8.23.1"
+  }
 }

@@ -3,34 +3,16 @@
  * Controle financeiro de processos e clientes
  */
 
-import { data, client, save } from "./store.js?v=2026.08.29";
-import { escapeHtml, downloadJson } from "./utils.js?v=2026.08.29";
-import { formatMoney } from "./business.js?v=2026.08.29";
+import { data, client, save } from "./store.js?v=2026.12.01";
+import { escapeHtml, downloadJson } from "./utils.js?v=2026.12.01";
+import { formatMoney } from "./business.js?v=2026.12.01";
 
-const FINANCIAL_DATA_KEY = "marcaflow-financial-data";
-
-/**
- * Dados financeiros
- */
-let financialData = loadFinancialData();
-
-function loadFinancialData() {
-  try {
-    const saved = localStorage.getItem(FINANCIAL_DATA_KEY);
-    if (saved) return JSON.parse(saved);
-  } catch (error) {
-    console.warn("Erro ao carregar dados financeiros:", error);
-  }
-  return {
-    honorarios: [],
-    faturas: [],
-    grus: [],
-    expenses: []
-  };
-}
-
-function saveFinancialData() {
-  localStorage.setItem(FINANCIAL_DATA_KEY, JSON.stringify(financialData));
+function financialData() { return data.financial; }
+function saveFinancialData() { save(); }
+function positiveAmount(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 999999999) throw new Error("Informe um valor positivo e válido.");
+  return Math.round(amount * 100) / 100;
 }
 
 /**
@@ -42,13 +24,13 @@ function addHonorario(processId, details) {
     processId,
     clientId: data.processes.find(p => p.id === processId)?.clientId,
     type: details.type || "honorarios", // honorarios, consultoria, petition
-    value: Number(details.value) || 0,
+    value: positiveAmount(details.value),
     description: details.description || "",
     date: details.date || new Date().toISOString().slice(0, 10),
     status: details.status || "pending" // pending, paid, cancelled
   };
   
-  financialData.honorarios.push(honorario);
+  financialData().honorarios.push(honorario);
   saveFinancialData();
   return honorario;
 }
@@ -62,13 +44,13 @@ function addFatura(clientId, items = [], details = {}) {
     clientId,
     clientName: client(clientId).name,
     items,
-    total: items.reduce((sum, item) => sum + (Number(item.value) || 0), 0),
+    total: items.reduce((sum, item) => sum + positiveAmount(item.value), 0),
     dueDate: details.dueDate || "",
     status: details.status || "pending", // pending, paid, overdue
     issueDate: new Date().toISOString().slice(0, 10)
   };
   
-  financialData.faturas.push(fatura);
+  financialData().faturas.push(fatura);
   saveFinancialData();
   return fatura;
 }
@@ -82,13 +64,13 @@ function addGRUPaid(processId, details) {
     processId,
     clientId: data.processes.find(p => p.id === processId)?.clientId,
     code: details.code || "",
-    value: Number(details.value) || 0,
+    value: positiveAmount(details.value),
     paymentDate: details.paymentDate || new Date().toISOString().slice(0, 10),
     receipt: details.receipt || "",
     status: "paid"
   };
   
-  financialData.grus.push(gru);
+  financialData().grus.push(gru);
   saveFinancialData();
   return gru;
 }
@@ -101,12 +83,12 @@ function addExpense(details) {
     id: crypto.randomUUID(),
     type: details.type || "other",
     description: details.description || "",
-    value: Number(details.value) || 0,
+    value: positiveAmount(details.value),
     date: details.date || new Date().toISOString().slice(0, 10),
     category: details.category || "other"
   };
   
-  financialData.expenses.push(expense);
+  financialData().expenses.push(expense);
   saveFinancialData();
   return expense;
 }
@@ -115,24 +97,24 @@ function addExpense(details) {
  * Calcula totais financeiros
  */
 function calculateFinancialTotals() {
-  const honorariosTotal = financialData.honorarios
+  const honorariosTotal = financialData().honorarios
     .filter(h => h.status === "paid")
     .reduce((sum, h) => sum + h.value, 0);
   
-  const faturasTotal = financialData.faturas
+  const faturasTotal = financialData().faturas
     .filter(f => f.status === "paid")
     .reduce((sum, f) => sum + f.total, 0);
   
-  const grusTotal = financialData.grus
+  const grusTotal = financialData().grus
     .reduce((sum, g) => sum + g.value, 0);
   
-  const expensesTotal = financialData.expenses
+  const expensesTotal = financialData().expenses
     .reduce((sum, e) => sum + e.value, 0);
   
-  const receivable = financialData.honorarios
+  const receivable = financialData().honorarios
     .filter(h => h.status === "pending")
     .reduce((sum, h) => sum + h.value, 0) +
-    financialData.faturas
+    financialData().faturas
     .filter(f => f.status === "pending")
     .reduce((sum, f) => sum + f.total, 0);
   
@@ -157,7 +139,7 @@ function renderFinancialPanel() {
       <div class="metric">
         <div class="metric-top"><span>Honorários Recebidos</span><span class="metric-icon">💰</span></div>
         <strong>${formatMoney(totals.honorariosPaid)}</strong>
-        <small>Pending: ${formatMoney(totals.honorariosPending)}</small>
+        <small>A receber: ${formatMoney(totals.honorariosPending)}</small>
       </div>
       <div class="metric">
         <div class="metric-top"><span>Faturas Recebidas</span><span class="metric-icon">📄</span></div>
@@ -189,7 +171,7 @@ function renderFinancialPanel() {
       <button class="secondary-button" id="export-financial">⇩ Exportar Dados</button>
     </div>
     
-    <div id="financial-forms"></div>
+    <div id="financial-forms"></div>${renderEntries()}
   `;
 }
 
@@ -207,8 +189,58 @@ function financialView() {
  * Exporta dados financeiros
  */
 function exportFinancialData() {
-  downloadJson(financialData, `marcaflow-financial-${new Date().toISOString().slice(0, 10)}.json`);
+  downloadJson(financialData(), `marcaflow-financial-${new Date().toISOString().slice(0, 10)}.json`);
   alert("Dados financeiros exportados!");
+}
+
+const entryKinds = { honorarios: "Honorário", faturas: "Fatura", grus: "GRU paga", expenses: "Despesa" };
+function renderEntries() {
+  const rows = Object.entries(entryKinds).flatMap(([kind, title]) => financialData()[kind].map(entry => `<tr><td>${title}</td><td>${escapeHtml(entry.description || entry.items?.map(item => item.description).join(", ") || entry.code || "—")}</td><td>${formatMoney(entry.total ?? entry.value)}</td><td>${escapeHtml(({ paid: "Pago", pending: "Pendente", cancelled: "Cancelado", overdue: "Vencido" })[entry.status] || "Registrado")}</td><td><button type="button" class="secondary-button" data-financial-edit="${kind}:${escapeHtml(entry.id)}">Editar</button> <button type="button" class="secondary-button" data-financial-remove="${kind}:${escapeHtml(entry.id)}">Excluir</button></td></tr>`));
+  return `<div class="panel"><div class="panel-header"><h3>Lançamentos</h3></div><div class="table-wrap"><table><thead><tr><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody>${rows.join("") || '<tr><td colspan="5">Nenhum lançamento.</td></tr>'}</tbody></table></div></div>`;
+}
+function showFinancialForm(kind, id) {
+  const current = financialData()[kind].find(item => item.id === id);
+  const needsProcess = ["honorarios", "grus"].includes(kind);
+  const needsClient = kind === "faturas";
+  if ((needsProcess && !data.processes.length) || (needsClient && !data.clients.length)) {
+    alert(needsProcess ? "Cadastre um processo para vincular este lançamento." : "Cadastre um cliente para emitir a fatura.");
+    return;
+  }
+  const options = needsProcess ? data.processes.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.brand)}</option>`) : data.clients.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`);
+  const formArea = document.getElementById("financial-forms");
+  formArea.innerHTML = `<form id="financial-entry-form" class="panel dialog-form"><h3>${current ? "Editar" : "Novo"} ${entryKinds[kind].toLowerCase()}</h3><div class="form-grid">${needsProcess || needsClient ? `<label>${needsProcess ? "Processo" : "Cliente"}<select required name="${needsProcess ? "processId" : "clientId"}">${options.join("")}</select></label>` : ""}<label>Descrição<input required name="description" maxlength="300"></label><label>Valor (R$)<input required name="value" type="number" min="0.01" max="999999999" step="0.01"></label><label>Data<input required name="date" type="date"></label>${["honorarios", "faturas"].includes(kind) ? '<label>Status<select name="status"><option value="pending">Pendente</option><option value="paid">Pago</option><option value="cancelled">Cancelado</option></select></label>' : ""}${kind === "grus" ? '<label>Código da guia<input name="code" maxlength="40"></label><label>Referência do comprovante<input name="receipt" maxlength="300"></label>' : ""}</div><div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-financial">Cancelar</button><button type="submit" class="primary-button">Salvar lançamento</button></div></form>`;
+  const form = document.getElementById("financial-entry-form");
+  const values = { description: current?.description || current?.items?.[0]?.description || "", value: current?.total ?? current?.value ?? "", date: current?.dueDate || current?.paymentDate || current?.date || new Date().toISOString().slice(0, 10), status: "pending", ...current };
+  for (const [name, value] of Object.entries(values)) if (form.elements[name]) form.elements[name].value = value;
+  document.getElementById("cancel-financial").addEventListener("click", () => formArea.replaceChildren());
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    const value = Number(fields.value);
+    if (!Number.isFinite(value) || value <= 0) return;
+    const details = { ...fields, value, dueDate: fields.date, paymentDate: fields.date };
+    if (current) {
+      Object.assign(current, details);
+      if (kind === "faturas") { current.total = value; current.items = [{ description: fields.description, value }]; }
+      save();
+    } else if (kind === "honorarios") addHonorario(fields.processId, details);
+    else if (kind === "faturas") addFatura(fields.clientId, [{ description: fields.description, value }], details);
+    else if (kind === "grus") addGRUPaid(fields.processId, details);
+    else addExpense(details);
+    window.render();
+  });
+  form.querySelector("input").focus();
+}
+function bindFinancialEvents() {
+  for (const [id, kind] of Object.entries({ "add-honorario": "honorarios", "add-fatura": "faturas", "add-gru": "grus", "add-expense": "expenses" })) document.getElementById(id)?.addEventListener("click", () => showFinancialForm(kind));
+  document.getElementById("export-financial")?.addEventListener("click", exportFinancialData);
+  document.querySelectorAll("[data-financial-edit]").forEach(button => button.addEventListener("click", () => { const [kind, id] = button.dataset.financialEdit.split(":"); showFinancialForm(kind, id); }));
+  document.querySelectorAll("[data-financial-remove]").forEach(button => button.addEventListener("click", () => {
+    if (!confirm("Excluir este lançamento?")) return;
+    const [kind, id] = button.dataset.financialRemove.split(":");
+    data.financial[kind] = data.financial[kind].filter(item => item.id !== id);
+    save(); window.render();
+  }));
 }
 
 // Expor para uso global
@@ -222,6 +254,7 @@ window.financialView = financialView;
 window.exportFinancialData = exportFinancialData;
 
 export {
+  bindFinancialEvents,
   addHonorario,
   addFatura,
   addGRUPaid,

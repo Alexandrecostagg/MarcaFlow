@@ -1,42 +1,49 @@
-import { flowStageByStatus, legacyDiscountCategory } from "./utils.js?v=2026.08.29";
+import { flowStageByStatus, legacyDiscountCategory } from "./utils.js?v=2026.12.01";
+import { createWorkspaceSession, emptyWorkspace, normalizeWorkspace, workspaceKey, STORAGE_KEY } from "./workspace.js?v=2026.12.01";
 
-const STORAGE_KEY = "marcaflow-v1";
-
-const today = new Date();
 const iso = (offset = 0) => {
-  const date = new Date(today);
+  const date = new Date();
   date.setDate(date.getDate() + offset);
-  return date.toISOString().slice(0, 10);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 
-const seed = { clients: [], processes: [], documents: [], movements: [], imports: [], diagnoses: [], availabilityChecks: [] };
-const legacyDemoBrands = new Set(["AURORA ATELIÊ", "NORTE VIVO", "ÓRBITA DIGITAL", "VERDE ROTA", "CASA NORTE", "LUMI"]);
-
-let data = load();
-let loadingCloudData = false;
+const seed = emptyWorkspace();
+const dispatch = (name, detail) => window.dispatchEvent?.(new CustomEvent(name, { detail }));
+function tabSessionId() {
+  if (typeof sessionStorage === "undefined") return "default";
+  const id = sessionStorage.getItem("marcaflow-tab") || crypto.randomUUID();
+  sessionStorage.setItem("marcaflow-tab", id);
+  return id;
+}
+const workspaceSession = createWorkspaceSession({
+  storage: localStorage,
+  sessionId: tabSessionId(),
+  canApplyRemote: () => typeof document === "undefined" || (!document.querySelector("dialog[open], #financial-entry-form") && !document.activeElement?.closest("form")),
+  transport: {
+    load: uid => window.marcaFlowCloud.loadWorkspace(uid),
+    save: (uid, payload, revision) => window.marcaFlowCloud.saveWorkspace(uid, payload, revision),
+    watch: (uid, next, error) => window.marcaFlowCloud.watchWorkspace(uid, next, error)
+  },
+  onChange: () => dispatch("marcaflow:workspace"),
+  onStatus: state => dispatch("marcaflow:sync", state)
+});
+const data = workspaceSession.data;
+void workspaceSession.start();
 
 function load() {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (!saved) return structuredClone(seed);
-  const workspace = JSON.parse(saved);
-  const demoIds = new Set((workspace.processes || []).filter(item => legacyDemoBrands.has(item.brand)).map(item => item.id));
-  if (!demoIds.size) return workspace;
-  workspace.processes = (workspace.processes || []).filter(item => !demoIds.has(item.id));
-  workspace.documents = (workspace.documents || []).filter(item => !demoIds.has(item.processId));
-  const activeClientIds = new Set(workspace.processes.map(item => item.clientId));
-  workspace.clients = (workspace.clients || []).filter(item => activeClientIds.has(item.id));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-  return workspace;
+  return normalizeWorkspace(workspaceSession.snapshot()?.payload || emptyWorkspace());
 }
 
 function save() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  try { workspaceSession.save(data); }
+  catch (error) { dispatch("marcaflow:storage-error", { error }); throw error; }
 }
 
 // Substitui o workspace em memória preservando a referência exportada.
 function setData(next) {
+  const normalized = normalizeWorkspace(next);
   for (const key of Object.keys(data)) delete data[key];
-  Object.assign(data, next);
+  Object.assign(data, normalized);
 }
 
 function ensureCollections() {
@@ -47,6 +54,7 @@ function ensureCollections() {
   data.imports ||= [];
   data.diagnoses ||= [];
   data.availabilityChecks ||= [];
+  data.financial ||= emptyWorkspace().financial;
   data.clients.forEach((item) => {
     item.legalNature ||= "";
     item.businessActivity ||= "";
@@ -76,4 +84,13 @@ function ensureCollections() {
 function client(id) { return data.clients.find((item) => item.id === id) || { name: "Cliente não informado" }; }
 function processById(id) { return data.processes.find((item) => item.id === id); }
 
-export { data, seed, STORAGE_KEY, iso, client, processById, load, save, setData, ensureCollections };
+function legacyWorkspace() {
+  const text = localStorage.getItem("marcaflow-v1");
+  if (!text) return null;
+  const previous = JSON.parse(text);
+  const financial = localStorage.getItem("marcaflow-financial-data");
+  if (financial) previous.financial = JSON.parse(financial);
+  return normalizeWorkspace(previous);
+}
+
+export { data, seed, STORAGE_KEY, iso, client, processById, load, save, setData, ensureCollections, workspaceSession, workspaceKey, legacyWorkspace };

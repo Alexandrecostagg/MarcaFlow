@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import { decryptBackup, digest } from './backup-crypto.js';
+const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value, all[index + 1]]], []));
+if (!args['--input'] || !args['--private-key'] || !args['--out']) throw new Error('Uso: node scripts/restore-backup.js --input copia.mfbak --private-key privada.pem --out restaurado.json');
+const bytes = fs.readFileSync(args['--input']);
+const receipt = JSON.parse(fs.readFileSync(args['--input'] + '.receipt.json'));
+if (receipt.sha256 !== digest(bytes) || receipt.bytes !== bytes.length) throw new Error('Arquivo não corresponde ao recibo. Restauração interrompida.');
+const restored = decryptBackup(bytes, fs.readFileSync(args['--private-key']));
+fs.writeFileSync(args['--out'], JSON.stringify(restored, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+console.log('Cópia descriptografada e validada. Importe somente no ambiente isolado de recuperação.');
