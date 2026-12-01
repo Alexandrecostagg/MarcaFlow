@@ -72,6 +72,8 @@ O workflow `MarcaFlow production monitor` verifica endpoints públicos pelo GitH
 
 A transferência privada ao R2 está preparada em `npm run backup:upload -- --input copia.mfbak`: o padrão é simulação; `--execute` exige o destino dedicado autorizado. Faz download completo e verifica SHA-256 antes de publicar o recibo. A política de backup diário vem desativada em `ops/backup-policy.example.json`; chave privada fica fora do gerador. Retenção está em simulação, sem exclusão automática. Consulte o GUIDE para ativação, dependência do Mac, custos e limites do monitoramento.
 
+Em 01/12/2026, o responsável escolheu **manter apenas a cópia manual local**. Nenhum bucket do MarcaFlow ou envio remoto de backup foi criado, e o backup diário permanece desativado.
+
 ## Fontes oficiais
 
 - [Tabela de retribuições de marcas consultada em 01/12/2026](https://www.gov.br/inpi/pt-br/servicos/marcas/NovaTabeladeRetribuiesINPI_MARCAS_Final_20_dez_25.pdf).
