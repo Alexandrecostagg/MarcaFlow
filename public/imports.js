@@ -1,7 +1,8 @@
-import { data, client, processById } from "./store.js?v=2026.08.29";
-import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.08.29";
-import { flowStageByStatus, addDays, brToIso, iso } from "./business.js?v=2026.08.29";
-import { openModal, closeModal } from "./utils.js?v=2026.08.29";
+import { data, client, processById, save, setData, ensureCollections } from "./store.js?v=2026.12.01";
+import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
+import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.12.01";
+import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
+import { openModal, closeModal } from "./utils.js?v=2026.12.01";
 
 const dispatchRule = {
   check(name) {
@@ -49,7 +50,9 @@ function parseCsv(text) {
   return rows.map(values => Object.fromEntries(headers.map((header, index) => [header, values[index] || ""])));
 }
 
-function standardizeImportedProcess(record) {
+function standardizeImportedProcess(record, workspace = data) {
+  const data = workspace;
+  record = Object.fromEntries(Object.entries(record).map(([key, value]) => [normalizeKey(key), value]));
   const clientName = valueOf(record, "client", "cliente", "titular", "razao social", "nome titular");
   const brand = valueOf(record, "brand", "marca");
   const classes = valueOf(record, "classes", "classes nice", "classe", "classlist");
@@ -61,24 +64,25 @@ function standardizeImportedProcess(record) {
       id: crypto.randomUUID(), name: clientName, document: clientDocument,
       email: valueOf(record, "email"), phone: valueOf(record, "telefone", "phone"), contact: valueOf(record, "responsavel", "contato"),
       profile: valueOf(record, "perfil") || "Empresa", legalNature: valueOf(record, "natureza juridica"), businessActivity: valueOf(record, "atividade", "atividade compativel", "cnae"),
-      discountCategory: valueOf(record, "categoria desconto inpi", "categoria desconto", "enquadramento desconto") || window.suggestedDiscountCategory(valueOf(record, "perfil")),
+      discountCategory: valueOf(record, "categoria desconto inpi", "categoria desconto", "enquadramento desconto") || suggestedDiscountCategory(valueOf(record, "perfil")),
       naturalPersonNoSameSectorParticipation: valueOf(record, "pf sem participacao no ramo", "pessoa natural sem empresa no ramo"),
       coHoldersEligible: valueOf(record, "cotitulares elegiveis", "cotitulares desconto") || "Não se aplica",
       discountEvidence: valueOf(record, "comprovante desconto", "validacao desconto"), discountEligible: valueOf(record, "elegivel desconto", "desconto inpi")
     };
-    currentClient.discountEligible = window.discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
+    currentClient.discountEligible = discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
     data.clients.push(currentClient);
   }
   const number = valueOf(record, "number", "numero processo", "processo").replace(/\D/g, "");
   const existing = number && data.processes.find(item => item.number.replace(/\D/g, "") === number);
   const process = {
     id: existing?.id || crypto.randomUUID(), brand, clientId: currentClient.id, number,
-    classes: Array.isArray(record.classList) ? record.classList.join(", ") : classes,
+    classes: Array.isArray(record.classlist) ? record.classlist.join(", ") : classes,
     flowStage: valueOf(record, "flowstage", "etapa") || "Exame", filingDate: valueOf(record, "filingdate", "data deposito", "data de deposito"),
     presentation: valueOf(record, "presentation", "apresentacao") || "Nominativa", status: valueOf(record, "status") || "Em exame",
     owner: valueOf(record, "owner", "responsavel processo") || "", nextAction: valueOf(record, "nextaction", "proxima acao") || "Conferir situação no INPI",
     legalDeadline: valueOf(record, "legaldeadline", "prazo legal"), internalDeadline: valueOf(record, "internaldeadline", "prazo interno"),
     lastRpi: valueOf(record, "lastrpi", "ultima rpi"), lastDispatchCode: valueOf(record, "lastdispatchcode", "codigo despacho"), lastDispatchName: valueOf(record, "lastdispatchname", "nome despacho"), lastPublicationDate: valueOf(record, "lastpublicationdate", "data publicacao"),
+    specificationType: valueOf(record, "specificationtype", "tipo especificacao"),
     nature: valueOf(record, "nature", "natureza"), specification: valueOf(record, "specification", "especificacao", "produtos servicos"), salesChannels: valueOf(record, "saleschannels", "canais venda"), geographicScope: valueOf(record, "geographicscope", "area atuacao"), logoReference: valueOf(record, "logoreference", "logo arquivo"), priorRisk: valueOf(record, "priorrisk", "risco anterioridade") || "Não avaliado", notes: valueOf(record, "notes", "observacoes")
   };
   if (existing) Object.assign(existing, process); else data.processes.unshift(process);
@@ -88,9 +92,11 @@ function importPortfolio(text, fileName) {
   const parsed = fileName.toLowerCase().endsWith(".csv") ? parseCsv(text) : validateJsonPayload(text);
   const records = Array.isArray(parsed) ? parsed : (parsed.processes || []);
   if (!records.length) throw new Error("O arquivo não contém processos para importar.");
-  records.forEach(standardizeImportedProcess);
-  window.ensureCollections();
-  window.save();
+  const previous = normalizeWorkspace(data);
+  const next = normalizeWorkspace(data);
+  records.forEach(record => standardizeImportedProcess(record, next));
+  try { setData(next); ensureCollections(); save(); }
+  catch (error) { setData(previous); throw error; }
   window.view = "processes";
   window.render();
   alert(`${records.length} processo(s) importado(s). Revise os campos de prazo e a publicação oficial da RPI antes de qualquer providência.`);
@@ -107,6 +113,9 @@ function importMonitorReportJson(jsonText, fileName) {
     if (!process) return;
     matches += 1;
     const id = movementIdFromReport(report, movement);
+    if (data.movements.some(item => item.id === id)) return;
+    const incomingDate = movement.publicationDate || report.publicationDate;
+    if (!process.lastPublicationDate || incomingDate >= process.lastPublicationDate) {
     process.status = movement.status || process.status;
     process.flowStage = movement.flowStage || process.flowStage;
     process.nextAction = movement.nextAction || process.nextAction;
@@ -116,7 +125,7 @@ function importMonitorReportJson(jsonText, fileName) {
     process.lastPublicationDate = movement.publicationDate || report.publicationDate || process.lastPublicationDate;
     process.legalDeadline = movement.legalDeadline || process.legalDeadline;
     process.internalDeadline = movement.internalDeadline || process.internalDeadline;
-    if (data.movements.some(item => item.id === id)) return;
+    }
     data.movements.unshift({
       id,
       rpi: `RPI ${report.rpi || movement.rpi || ""}`.trim(),
@@ -140,9 +149,10 @@ function importMonitorReportJson(jsonText, fileName) {
     totalProcesses: report.totalProcesses || 0,
     matches,
     movements: found,
+    sourceSha256: report.sourceSha256 || "",
     source: "monitor-json"
   });
-  window.save();
+  save();
   window.view = "rpi";
   window.render();
   alert(`${found} novo(s) despacho(s) importado(s) do relatório para ${matches} processo(s) da carteira.`);
@@ -170,6 +180,7 @@ function importRpiXml(xmlText, fileName) {
       const movementId = `${rpiNumber}:${number}:${dispatchCode}`;
       if (data.movements.some(item => item.id === movementId)) return;
       const rule = dispatchRule.apply(dispatchName);
+      if (!process.lastPublicationDate || publicationDate >= process.lastPublicationDate) {
       process.status = rule.status || process.status;
       process.flowStage = rule.stage || process.flowStage;
       process.nextAction = rule.action;
@@ -179,12 +190,13 @@ function importRpiXml(xmlText, fileName) {
       process.lastPublicationDate = publicationDate;
       if (rule.legalDays) process.legalDeadline = addDays(publicationDate, rule.legalDays);
       if (rule.internalDays) process.internalDeadline = addDays(publicationDate, rule.internalDays);
+      }
       data.movements.unshift({ id: movementId, rpi: `RPI ${rpiNumber}`, publicationDate, importedAt: iso(), processId: process.id, processNumber: number, brand: process.brand, dispatchCode, dispatchName, tone: rule.tone });
       found += 1;
     });
   });
   data.imports.unshift({ id: crypto.randomUUID(), rpi: `RPI ${rpiNumber}`, date: publicationDate, importedAt: iso(), fileName, totalProcesses: xml.querySelectorAll("processo").length, matches, movements: found });
-  window.save();
+  save();
   window.view = "rpi";
   window.render();
   alert(`${found} despacho(s) importado(s) para ${matches} processo(s) da carteira. Confira os resultados no PDF oficial.`);
@@ -197,7 +209,7 @@ function exportTrackedPortfolio() {
     client: client(item.clientId).name,
     clientDocument: client(item.clientId).document || "",
     classes: item.classes,
-    classList: window.parseClasses(item.classes),
+    classList: parseClasses(item.classes),
     presentation: item.presentation,
     flowStage: item.flowStage,
     status: item.status,
@@ -212,6 +224,7 @@ function exportTrackedPortfolio() {
     lastPublicationDate: item.lastPublicationDate,
     nature: item.nature,
     specification: item.specification,
+    specificationType: item.specificationType || "",
     salesChannels: item.salesChannels,
     geographicScope: item.geographicScope,
     logoReference: item.logoReference,

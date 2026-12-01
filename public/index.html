@@ -15,8 +15,8 @@
     <title>MarcaFlow | Gestão INPI</title>
   </head>
   <body>
-    <button class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Menu">☰</button>
-    <aside class="sidebar">
+    <button class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Menu" aria-controls="app-sidebar" aria-expanded="false">☰</button>
+    <aside class="sidebar" id="app-sidebar">
       <div class="brand">
         <div class="brand-mark">M</div>
         <div>
@@ -34,8 +34,8 @@
         <button class="nav-item" data-view="availability" aria-label="Verificar disponibilidade">
           <span class="icon">⌕</span><span>Disponibilidade</span>
         </button>
-        <button class="nav-item" data-view="search" aria-label="Busca prévia automatizada">
-          <span class="icon">⌂</span><span>Busca Prévia</span>
+        <button class="nav-item" data-view="search" aria-label="Busca na carteira">
+          <span class="icon">⌂</span><span>Busca na carteira</span>
         </button>
         <button class="nav-item" data-view="alerts" aria-label="Alertas de prazos">
           <span class="icon">⚑</span><span>Alertas</span>
@@ -98,12 +98,15 @@
             <span>⌕</span>
             <input id="global-search" type="search" placeholder="Buscar marca, cliente ou processo" aria-label="Buscar marca, cliente ou processo" />
           </label>
-          <button class="secondary-button" id="cloud-auth-button" aria-label="Entrar para sincronizar dados"><span class="cloud-dot"></span><span id="cloud-auth-label">Modo local</span></button>
+          <button class="secondary-button" id="cloud-auth-button" aria-label="Entrar para sincronizar dados"><span class="cloud-dot"></span><span id="cloud-auth-label" aria-live="polite">Modo local</span></button>
           <button class="icon-button" id="notification-button" aria-label="Ver alertas"><span id="alert-count">0</span></button>
           <button class="primary-button" id="open-process-modal" aria-label="Novo processo"><span>＋</span>Novo processo</button>
         </div>
       </header>
 
+      <div id="sync-notice" class="notice sync-notice" role="status" hidden><span id="sync-message"></span><button type="button" class="secondary-button" id="retry-sync">Tentar sincronizar</button><button type="button" class="secondary-button" id="use-cloud-version" hidden>Carregar versão da nuvem</button></div>
+      <div id="legacy-data-notice" class="notice sync-notice" hidden>Há dados da versão anterior preservados neste navegador. Exporte e restaure na conta correta.<button type="button" class="secondary-button" id="export-legacy-data">Exportar dados anteriores</button></div>
+      <div id="pending-drafts-notice" class="notice sync-notice" hidden>Há alterações pendentes de outra aba desta conta. Exporte para revisar e recuperar.<label>Rascunho<select id="pending-draft-select"></select></label><button type="button" class="secondary-button" id="export-pending-draft">Exportar rascunho</button></div>
       <section id="app-view" class="content"></section>
     </main>
 
@@ -130,6 +133,7 @@
               <option>Mista</option><option>Nominativa</option><option>Figurativa</option><option>Tridimensional</option>
             </select>
           </label>
+          <label><span>Tipo de especificação da taxa</span><select name="specificationType" aria-label="Tipo de especificação da taxa"><option value="">A confirmar</option><option value="preApproved">Pré-aprovada — serviço 389</option><option value="free">Livre preenchimento — serviço 394</option></select></label>
           <label><span>Status</span>
             <select name="status" aria-label="Status do processo">
               <option>Preparação</option><option>Protocolado</option><option>Publicado na RPI</option><option>Em exame</option><option>Deferido</option><option>Registrado</option><option>Com exigência</option><option>Com oposição</option><option>Indeferido</option>
@@ -234,25 +238,25 @@
     <input id="monitor-report-input" type="file" accept=".json,application/json" hidden />
     <input id="portfolio-import-input" type="file" accept=".json,application/json,.csv,text/csv" hidden />
     <input id="backup-restore-input" type="file" accept=".json,application/json" hidden />
-    <script type="module" src="./firebase-service.js?v=2026.08.29"></script>
-    <script src="./knowledge-base.js?v=2026.08.29"></script>
-    <script type="module" src="./utils.js?v=2026.08.29"></script>
-    <script type="module" src="./store.js?v=2026.08.29"></script>
-    <script type="module" src="./business.js?v=2026.08.29"></script>
-    <script type="module" src="./views.js?v=2026.08.29"></script>
-    <script type="module" src="./agent.js?v=2026.08.29"></script>
-    <script type="module" src="./search.js?v=2026.08.29"></script>
-    <script type="module" src="./alerts.js?v=2026.08.29"></script>
-    <script type="module" src="./gru.js?v=2026.08.29"></script>
-    <script type="module" src="./antteriority.js?v=2026.08.29"></script>
-    <script type="module" src="./petitions.js?v=2026.08.29"></script>
-    <script type="module" src="./emarcas.js?v=2026.08.29"></script>
-    <script type="module" src="./financial.js?v=2026.08.29"></script>
-    <script type="module" src="./reports.js?v=2026.08.29"></script>
-    <script type="module" src="./imports.js?v=2026.08.29"></script>
-    <script type="module" src="./a11y.js?v=2026.08.29"></script>
-    <script type="module" src="./analytics.js?v=2026.08.29"></script>
-    <script type="module" src="./backup.js?v=2026.08.29"></script>
-    <script type="module" src="./main.js?v=2026.08.29"></script>
+    <script type="module" src="./firebase-service.js?v=2026.12.01"></script>
+    <script src="./knowledge-base.js?v=2026.12.01"></script>
+    <script type="module" src="./utils.js?v=2026.12.01"></script>
+    <script type="module" src="./store.js?v=2026.12.01"></script>
+    <script type="module" src="./business.js?v=2026.12.01"></script>
+    <script type="module" src="./views.js?v=2026.12.01"></script>
+    <script type="module" src="./agent.js?v=2026.12.01"></script>
+    <script type="module" src="./search.js?v=2026.12.01"></script>
+    <script type="module" src="./alerts.js?v=2026.12.01"></script>
+    <script type="module" src="./gru.js?v=2026.12.01"></script>
+    <script type="module" src="./antteriority.js?v=2026.12.01"></script>
+    <script type="module" src="./petitions.js?v=2026.12.01"></script>
+    <script type="module" src="./emarcas.js?v=2026.12.01"></script>
+    <script type="module" src="./financial.js?v=2026.12.01"></script>
+    <script type="module" src="./reports.js?v=2026.12.01"></script>
+    <script type="module" src="./imports.js?v=2026.12.01"></script>
+    <script type="module" src="./a11y.js?v=2026.12.01"></script>
+    <script type="module" src="./analytics.js?v=2026.12.01"></script>
+    <script type="module" src="./backup.js?v=2026.12.01"></script>
+    <script type="module" src="./main.js?v=2026.12.01"></script>
   </body>
 </html>

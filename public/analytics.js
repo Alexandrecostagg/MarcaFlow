@@ -77,8 +77,8 @@ const Analytics = {
 
   sendToFirebase(data) {
     try {
-      if (typeof firebase !== 'undefined' && firebase.firestore) {
-        firebase.firestore().collection('analytics').add(data);
+      if (this.enabled && window.firebase?.firestore) {
+        window.firebase.firestore().collection('analytics').add(data);
       }
     } catch (error) {
       console.warn('Analytics: Erro ao enviar para Firebase', error);

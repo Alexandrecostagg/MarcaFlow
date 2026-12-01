@@ -19,7 +19,10 @@ KEEP_EDITIONS = 4
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "MarcaFlow-RPI/1.0"})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read()
+        content = response.read(64 * 1024 * 1024 + 1)
+        if len(content) > 64 * 1024 * 1024:
+            raise RuntimeError("Download excede o limite de 64 MB.")
+        return content
 
 
 def find_latest_zip(html: str) -> str:
@@ -28,7 +31,8 @@ def find_latest_zip(html: str) -> str:
         href, _ = max(links, key=lambda item: int(item[1]))
         return urllib.parse.urljoin(PORTAL, href)
 
-    numbers = [int(value) for value in re.findall(r"\b(2\d{3})\b", html)]
+    # Não confundir anos ou outros números da página com a edição da revista.
+    numbers = [int(value) for value in re.findall(r"\bRM(\d+)\.zip\b", html, flags=re.IGNORECASE)]
     if not numbers:
         raise RuntimeError("Nao foi possivel identificar a RPI mais recente no portal.")
     return f"https://revistas.inpi.gov.br/txt/RM{max(numbers)}.zip"
@@ -59,8 +63,13 @@ def main() -> int:
         xml_files = [name for name in archive.namelist() if name.lower().endswith(".xml")]
         if not xml_files:
             raise RuntimeError("O ZIP baixado nao contem arquivo XML.")
-        archive.extract(xml_files[0], OUT)
-        xml_path = OUT / xml_files[0]
+        info = archive.getinfo(xml_files[0])
+        if info.file_size > 256 * 1024 * 1024:
+            raise RuntimeError("XML extraído excede o limite de 256 MB.")
+        xml_path = OUT / (zip_path.stem + ".xml")
+        # O nome interno do ZIP nunca determina caminhos no disco.
+        with archive.open(info) as source, xml_path.open("wb") as target:
+            target.write(source.read(256 * 1024 * 1024 + 1))
 
     print(f"XML pronto para importar: {xml_path}")
     cleanup_old_editions()

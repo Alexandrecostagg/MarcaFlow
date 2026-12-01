@@ -163,7 +163,7 @@ const A11y = {
           case 's':
             e.preventDefault();
             this.announce('Salvando...');
-            if (typeof saveCurrentView === 'function') saveCurrentView();
+            if (typeof window.save === 'function') window.save();
             break;
           case 'b':
             e.preventDefault();

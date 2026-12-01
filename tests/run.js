@@ -16,9 +16,9 @@ global.localStorage = {
 };
 
 (async () => {
-  const store = await import('../public/store.js');
-  const business = await import('../public/business.js');
-  const utils = await import('../public/utils.js');
+  const store = await import('../public/store.js?v=2026.12.01');
+  const business = await import('../public/business.js?v=2026.12.01');
+  const utils = await import('../public/utils.js?v=2026.12.01');
 
   // Testes
   let passed = 0;

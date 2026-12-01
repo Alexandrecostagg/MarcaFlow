@@ -3,24 +3,24 @@
  * Portal de acompanhamento para clientes
  */
 
-import { data, client, iso } from "./store.js?v=2026.08.29";
-import { formatDate, daysUntil, statusTone, processRisk, legalRisk, riskLabels, formatMoney } from "./business.js?v=2026.08.29";
-import { escapeHtml } from "./utils.js?v=2026.08.29";
+import { data, client, iso, save, workspaceSession } from "./store.js?v=2026.12.01";
+import { createPortalToken, portalId, buildPortalPayload } from "./portal.js?v=2026.12.01";
+import { formatDate, daysUntil, statusTone, processRisk, legalRisk, riskLabels, formatMoney } from "./business.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
 
 /**
  * Gera token de acesso público para cliente
  */
-function generateClientToken(clientId) {
-  return `mf-client-${clientId}-${Date.now().toString(36)}`;
+function generateClientToken() {
+  return createPortalToken();
 }
 
 /**
  * Verifica se token é válido
  */
-function validateClientToken(token) {
-  if (!token || !token.startsWith("mf-client-")) return false;
-  const clientId = token.split("-")[2];
-  return !!data.clients.find(c => c.id === clientId);
+async function validateClientToken(token) {
+  // Valida apenas o formato. A autorização e a expiração são verificadas no Firestore.
+  try { await portalId(token); return true; } catch { return false; }
 }
 
 /**
@@ -139,10 +139,27 @@ function renderClientDashboard(client, processes) {
 /**
  * Gera link de acesso público para cliente
  */
-function generateClientLink(clientId) {
-  const token = generateClientToken(clientId);
+async function generateClientLink(clientId) {
+  if (!window.marcaFlowCloud) throw new Error("A sincronização está indisponível.");
+  const uid = workspaceSession.uid;
+  const payload = buildPortalPayload(data, clientId);
+  const { id, token } = await window.marcaFlowCloud.createClientPortal(payload);
+  if (workspaceSession.uid !== uid) throw new Error("A conta mudou durante o compartilhamento. Gere o link novamente na conta correta.");
+  const owner = data.clients.find(item => item.id === clientId);
+  owner.portalIds ||= [];
+  owner.portalIds.push(id);
+  try { save(); }
+  catch (error) { await window.marcaFlowCloud.revokeClientPortal(id); throw error; }
   const baseUrl = window.location.origin;
-  return `${baseUrl}/client-dashboard.html?token=${token}`;
+  return `${baseUrl}/client-dashboard.html${window.marcaFlowCloud.emulator ? "?emulator=1" : ""}#token=${token}`;
+}
+
+async function revokeClientLinks(clientId) {
+  const uid = workspaceSession.uid;
+  const owner = data.clients.find(item => item.id === clientId);
+  for (const id of owner?.portalIds || []) await window.marcaFlowCloud.revokeClientPortal(id);
+  if (workspaceSession.uid !== uid) throw new Error("A conta mudou durante a revogação.");
+  if (owner) { owner.portalIds = []; save(); }
 }
 
 /**
@@ -156,6 +173,7 @@ window.renderClientDashboard = renderClientDashboard;
 window.generateClientLink = generateClientLink;
 
 export {
+  revokeClientLinks,
   generateClientToken,
   validateClientToken,
   getClientProcesses,

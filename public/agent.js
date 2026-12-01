@@ -1,7 +1,8 @@
-import { escapeHtml } from "./utils.js?v=2026.08.29";
-import { recommendedClasses, calculateEstimate, suggestedDiscountCategory, discountAssessment, discountCategoryOptions, discountStatusBadge, availabilityRisk, parseClasses } from "./business.js?v=2026.08.29";
-import { data, client } from "./store.js?v=2026.08.29";
-import { openModal, closeModal } from "./utils.js?v=2026.08.29";
+import { formatMoney, formatDate } from "./business.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
+import { recommendedClasses, calculateEstimate, suggestedDiscountCategory, discountAssessment, discountCategoryOptions, discountStatusBadge, availabilityRisk, parseClasses } from "./business.js?v=2026.12.01";
+import { data, client } from "./store.js?v=2026.12.01";
+import { openModal, closeModal } from "./utils.js?v=2026.12.01";
 
 function tokenize(text) {
   return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(token => token.length > 2);

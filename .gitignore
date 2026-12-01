@@ -12,3 +12,11 @@ pglite-debug.log
 node_modules/
 
 credenciais-admin.txt
+
+public/build-info.json
+*-debug.log
+*.encrypted
+backup-private*
+*.mfbak
+*.receipt.json
+__pycache__/

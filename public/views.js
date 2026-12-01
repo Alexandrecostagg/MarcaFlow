@@ -1,6 +1,6 @@
 import {
   data, client, processById
-} from "./store.js?v=2026.08.29";
+} from "./store.js?v=2026.12.01";
 import {
   flowStageByStatus, funnelStages, riskLabels,
   formatDate, daysUntil, statusTone, urgentProcesses,
@@ -10,8 +10,8 @@ import {
   classByCode, recommendedClasses, calculateEstimate,
   availabilityRisk, parseClasses, filterProcesses,
   addDays
-} from "./business.js?v=2026.08.29";
-import { escapeHtml } from "./utils.js?v=2026.08.29";
+} from "./business.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
 
 function metric(label, value, note, icon) {
   return `<article class="metric"><div class="metric-top"><span>${label}</span><span class="metric-icon">${icon}</span></div><strong>${value}</strong><small>${note}</small></article>`;
@@ -23,9 +23,9 @@ function processRows(items) {
     const deadlineDays = daysUntil(item.internalDeadline);
     const deadlineClass = deadlineDays < 0 ? "deadline overdue" : "deadline";
     const deadline = item.internalDeadline ? formatDate(item.internalDeadline) : "Sem prazo";
-    return `<tr data-id="${item.id}" class="process-row">
-      <td><span class="brand-name">${escapeHtml(item.brand)}</span><br><span class="subtle">${escapeHtml(client(item.clientId).name)}</span></td>
-      <td>${item.number || '<span class="subtle">Pré-depósito</span>'}</td>
+    return `<tr data-id="${escapeHtml(item.id)}" class="process-row">
+      <td><button type="button" class="text-button brand-name" aria-label="Abrir processo ${escapeHtml(item.brand)}">${escapeHtml(item.brand)}</button><br><span class="subtle">${escapeHtml(client(item.clientId).name)}</span></td>
+      <td>${item.number ? escapeHtml(item.number) : '<span class="subtle">Pré-depósito</span>'}</td>
       <td>${escapeHtml(item.classes)}</td>
       <td>${escapeHtml(item.flowStage)}</td>
       <td><span class="badge ${statusTone(item.status)}">${escapeHtml(item.status)}</span></td>
@@ -68,7 +68,7 @@ function deadlineAlertCards(items) {
 
 function movementList(items) {
   if (!items.length) return `<div class="empty">Nenhuma movimentação importada.</div>`;
-  return items.map(item => `<div class="movement"><div class="movement-top"><strong>${escapeHtml(item.brand)}</strong><span class="badge ${item.tone}">${escapeHtml(item.rpi)}</span></div><span>${escapeHtml(item.dispatchName)}</span><span>${escapeHtml(item.processNumber)} · importado em ${formatDate(item.importedAt)}</span><div class="movement-footer"><div class="movement-code">${escapeHtml(item.dispatchCode)}</div><button class="text-button" data-copy-client-update="${item.id}">Copiar atualização ao cliente</button></div></div>`).join("");
+  return items.map(item => `<div class="movement"><div class="movement-top"><strong>${escapeHtml(item.brand)}</strong><span class="badge ${escapeHtml(item.tone)}">${escapeHtml(item.rpi)}</span></div><span>${escapeHtml(item.dispatchName)}</span><span>${escapeHtml(item.processNumber)} · importado em ${formatDate(item.importedAt)}</span><div class="movement-footer"><div class="movement-code">${escapeHtml(item.dispatchCode)}</div><button class="text-button" data-copy-client-update="${escapeHtml(item.id)}">Copiar atualização ao cliente</button></div></div>`).join("");
 }
 
 function knowledgeSources() {
