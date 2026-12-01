@@ -19,10 +19,168 @@ function harness(t, options = {}) {
       return expected + 1;
     }, ...options.transport
   };
-  const session = createWorkspaceSession({ storage, transport, sessionId: options.sessionId, debounceMs: 100000, retryMs: 100000 });
+  const session = createWorkspaceSession({ storage, transport, sessionId: options.sessionId, debounceMs: 100000, retryMs: 100000, ...options.sessionOptions });
   t.after(() => session.close());
   return { session, storage, remote, transport, offline: value => { fail = value; } };
 }
+
+async function eventually(condition) {
+  const until = Date.now() + 2000;
+  while (!condition()) {
+    assert.ok(Date.now() < until, 'A sessão não recuperou o estado esperado.');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+const remoteVersion = (revision, name) => ({ revision, payload: { ...emptyWorkspace(), clients: [{ id: name, name }] } });
+
+test('resposta antiga de refresh não regride uma gravação já confirmada', async t => {
+  const { session, transport } = harness(t); await session.start('A');
+  let complete;
+  transport.load = () => new Promise(resolve => { complete = resolve; });
+  const oldRead = session.refresh();
+  session.data.clients.push({ id: 'confirmado' }); session.save(); await session.flush();
+  complete(null); await oldRead;
+  assert.equal(session.snapshot().revision, 1);
+  assert.equal(session.data.clients[0].id, 'confirmado');
+});
+
+test('leitura inicial offline se recupera sem edição e volta a assinar atualizações', async t => {
+  let attempts = 0, receive, watches = 0;
+  const { session } = harness(t, { sessionOptions: { retryMs: 10 }, transport: {
+    load: async () => { if (++attempts === 1) throw Error('offline'); return remoteVersion(1, 'recuperado'); },
+    watch: (_, next) => { watches++; receive = next; return () => {}; }
+  } });
+  await session.start('A'); assert.equal(session.status, 'offline');
+  await eventually(() => session.status === 'synced');
+  assert.equal(watches, 1); assert.equal(session.data.clients[0].id, 'recuperado');
+  receive(remoteVersion(2, 'remoto-novo'));
+  await eventually(() => session.data.clients[0].id === 'remoto-novo');
+});
+
+test('atualização bloqueada por formulário é aplicada depois sem outro evento remoto', async t => {
+  let receive, editing = false;
+  const { session } = harness(t, { sessionOptions: { deferMs: 10, canApplyRemote: () => !editing }, transport: {
+    load: async () => remoteVersion(1, 'inicial'), watch: (_, next) => { receive = next; return () => {}; }
+  } });
+  await session.start('A'); editing = true;
+  receive(remoteVersion(2, 'nova')); receive(remoteVersion(3, 'mais-nova'));
+  assert.equal(session.data.clients[0].id, 'inicial');
+  editing = false;
+  await eventually(() => session.data.clients[0].id === 'mais-nova');
+  assert.equal(session.snapshot().revision, 3);
+});
+
+test('snapshot recebido durante gravação não se perde quando outro dispositivo avança', async t => {
+  let receive, complete;
+  const { session } = harness(t, { transport: {
+    watch: (_, next) => { receive = next; return () => {}; },
+    save: () => new Promise(resolve => { complete = resolve; })
+  } });
+  await session.start('A'); session.data.clients.push({ id: 'local' }); session.save();
+  const saving = session.flush(); receive(remoteVersion(2, 'outro-dispositivo'));
+  complete(1); await saving;
+  await eventually(() => session.snapshot().revision === 2);
+  assert.equal(session.data.clients[0].id, 'outro-dispositivo');
+});
+
+test('escuta encerrada se reconecta e ignora callbacks da assinatura anterior', async t => {
+  const watchers = [];
+  const { session } = harness(t, { sessionOptions: { retryMs: 10 }, transport: {
+    load: async () => remoteVersion(1, 'inicial'),
+    watch: (_, next, error) => { watchers.push({ next, error }); return () => {}; }
+  } });
+  await session.start('A'); watchers[0].error(Object.assign(Error('transient'), { code: 'unavailable' }));
+  await eventually(() => watchers.length === 2);
+  watchers[1].next(remoteVersion(2, 'atual'));
+  watchers[0].next(remoteVersion(99, 'assinatura-antiga'));
+  assert.equal(session.data.clients[0].id, 'atual'); assert.equal(session.snapshot().revision, 2);
+});
+
+test('falha de permissão não cria loop automático e permite nova tentativa explícita', async t => {
+  let attempts = 0, denied = true;
+  const { session } = harness(t, { sessionOptions: { retryMs: 10 }, transport: {
+    load: async () => { attempts++; if (denied) throw Object.assign(Error('denied'), { code: 'permission-denied' }); return remoteVersion(1, 'autorizado'); }
+  } });
+  await session.start('A'); await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(session.status, 'error'); assert.equal(attempts, 1);
+  denied = false; await session.refresh();
+  assert.equal(session.status, 'synced'); assert.equal(session.data.clients[0].id, 'autorizado');
+});
+
+test('rascunho mais novo durante gravação continua preservado em conflito com outro dispositivo', async t => {
+  let receive, complete;
+  const { session } = harness(t, { transport: { watch: (_, next) => { receive = next; return () => {}; }, save: () => new Promise(resolve => { complete = resolve; }) } });
+  await session.start('A'); session.data.clients.push({ id: 'primeira' }); session.save();
+  const saving = session.flush();
+  session.data.clients.push({ id: 'rascunho-novo' }); session.save();
+  receive(remoteVersion(2, 'outro')); complete(1); await saving;
+  assert.equal(session.status, 'conflict'); assert.equal(session.snapshot().pending, true);
+  assert.deepEqual(session.snapshot().payload.clients.map(item => item.id), ['primeira', 'rascunho-novo']);
+});
+
+test('fila remota adiada e callbacks não atravessam uma troca de conta', async t => {
+  const receivers = new Map(); let editing = false;
+  const { session } = harness(t, { sessionOptions: { deferMs: 10, canApplyRemote: () => !editing }, transport: {
+    watch: (uid, next) => { receivers.set(uid, next); return () => {}; }
+  } });
+  await session.start('A'); editing = true; receivers.get('A')(remoteVersion(2, 'A-adiado'));
+  await session.start('B'); receivers.get('A')(remoteVersion(3, 'A-antigo'));
+  editing = false; await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(session.uid, 'B'); assert.equal(session.data.clients.length, 0);
+  receivers.get('B')(remoteVersion(1, 'B-atual'));
+  assert.equal(session.data.clients[0].id, 'B-atual');
+});
+
+test('formulário aberto durante leitura e edição durante descarte não são sobrescritos', async t => {
+  let editing = false, complete;
+  const { session, transport } = harness(t, { sessionOptions: { deferMs: 10, canApplyRemote: () => !editing } });
+  await session.start('A');
+  transport.load = () => new Promise(resolve => { complete = resolve; });
+  const loading = session.refresh(); editing = true; complete(remoteVersion(1, 'remoto')); await loading;
+  assert.equal(session.data.clients.length, 0); editing = false;
+  await eventually(() => session.snapshot().revision === 1);
+  const discarding = session.refresh({ discardPending: true });
+  session.data.clients.push({ id: 'edicao-mais-nova' }); session.save();
+  complete(remoteVersion(1, 'remoto')); await discarding;
+  assert.equal(session.snapshot().pending, true); assert.equal(session.data.clients[1].id, 'edicao-mais-nova');
+});
+
+test('falha de cache ao receber dados não avança a revisão; nova tentativa recupera o mesmo snapshot', async t => {
+  let receive;
+  const { session, storage, remote } = harness(t, { transport: { watch: (_, next) => { receive = next; return () => {}; } } });
+  remote.set('A', remoteVersion(1, 'anterior')); await session.start('A');
+  const write = storage.setItem; storage.setItem = () => { throw Error('quota'); };
+  remote.set('A', remoteVersion(2, 'nova')); receive(remote.get('A'));
+  assert.equal(session.status, 'error'); assert.equal(session.snapshot().revision, 1);
+  assert.equal(session.data.clients[0].id, 'anterior');
+  storage.setItem = write; await session.refresh();
+  assert.equal(session.status, 'synced'); assert.equal(session.snapshot().revision, 2);
+  assert.equal(session.data.clients[0].id, 'nova');
+});
+
+test('falha ao guardar confirmação do servidor bloqueia sucesso até recuperar o cache', async t => {
+  const { session, storage, remote } = harness(t); await session.start('A');
+  session.data.clients.push({ id: 'confirmado' }); session.save();
+  const write = storage.setItem; storage.setItem = () => { throw Error('quota'); };
+  await session.flush();
+  assert.equal(remote.get('A').revision, 1); assert.equal(session.status, 'error');
+  storage.setItem = write; await session.refresh();
+  assert.equal(session.status, 'synced');
+  assert.equal(JSON.parse(storage.getItem(workspaceKey('A'))).revision, 1);
+  assert.equal(session.data.clients[0].id, 'confirmado');
+});
+
+test('atualização adiada não esconde uma falha de permissão antes de nova tentativa explícita', async t => {
+  let editing = false, receive, failure;
+  const { session, remote } = harness(t, { sessionOptions: { deferMs: 10, canApplyRemote: () => !editing }, transport: { watch: (_, next, error) => { receive = next; failure = error; return () => {}; } } });
+  remote.set('A', remoteVersion(1, 'inicial')); await session.start('A');
+  editing = true; remote.set('A', remoteVersion(2, 'nova')); receive(remote.get('A'));
+  failure(Object.assign(Error('denied'), { code: 'permission-denied' }));
+  editing = false; await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(session.status, 'error'); assert.equal(session.snapshot().revision, 1);
+  await session.refresh();
+  assert.equal(session.status, 'synced'); assert.equal(session.snapshot().revision, 2);
+});
 
 test('contas A/B e modo local têm caches separados; dados antigos não são atribuídos à conta', async t => {
   const { session, storage, remote } = harness(t);

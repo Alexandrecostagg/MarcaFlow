@@ -29,24 +29,103 @@ export function normalizeWorkspace(input) {
 
 export function workspaceKey(uid) { return `${STORAGE_KEY}:${uid ? `user:${encodeURIComponent(uid)}` : "local"}`; }
 
-export function createWorkspaceSession({ storage, transport, sessionId = "default", canApplyRemote = () => true, onChange = () => {}, onStatus = () => {}, debounceMs = 600, retryMs = 3000 }) {
+export function createWorkspaceSession({ storage, transport, sessionId = "default", canApplyRemote = () => true, onChange = () => {}, onStatus = () => {}, debounceMs = 600, retryMs = 3000, deferMs = 250 }) {
   const data = emptyWorkspace();
   let uid = null, generation = 0, timer, unsubscribe, inFlight, edit = 0, envelope, ready = false, status = "local";
+  let recoveryTimer, deferredTimer, deferredRemote, watchEpoch = 0, watching = false;
   let retryDelay = retryMs;
   const emit = (next, error = null) => { status = next; onStatus({ status, uid, pending: Boolean(envelope?.pending), error }); };
   const replace = payload => { Object.keys(data).forEach(key => delete data[key]); Object.assign(data, normalizeWorkspace(payload)); onChange(data); };
   const pendingKey = owner => `${workspaceKey(owner)}:pending:${sessionId}`;
-  const persist = () => {
-    if (uid && envelope.pending) storage.setItem(pendingKey(uid), JSON.stringify(envelope));
-    else {
-      storage.setItem(workspaceKey(uid), JSON.stringify(envelope));
-      if (uid) storage.removeItem(pendingKey(uid));
+  const persist = (next = envelope) => {
+    try {
+      if (uid && next.pending) storage.setItem(pendingKey(uid), JSON.stringify(next));
+      else {
+        storage.setItem(workspaceKey(uid), JSON.stringify(next));
+        if (uid) storage.removeItem(pendingKey(uid));
+      }
+    } catch {
+      const error = new Error("Não foi possível atualizar a cópia recuperável neste navegador. Exporte seus dados e confira o armazenamento antes de tentar novamente.");
+      error.code = "workspace/storage-error"; throw error;
     }
   };
   const schedule = (delay = debounceMs) => {
     clearTimeout(timer);
-    if (uid && envelope?.pending && status !== "conflict") timer = setTimeout(() => { void flush(); }, delay);
+    if (uid && envelope?.pending && !["conflict", "error"].includes(status)) timer = setTimeout(() => { void flush(); }, delay);
   };
+  function clearRecovery() { clearTimeout(recoveryTimer); recoveryTimer = undefined; }
+  function scheduleRecovery() {
+    if (recoveryTimer !== undefined || !uid || ["conflict", "error"].includes(status)) return;
+    const token = generation;
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
+      if (token !== generation || !ready || ["conflict", "error"].includes(status)) return;
+      if (envelope?.pending) void flush(); else void refresh();
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30000);
+  }
+  function reportFailure(error) {
+    clearTimeout(timer);
+    if (error.code === "workspace/conflict") { clearRecovery(); emit("conflict", error); }
+    else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed", "workspace/storage-error"].includes(error.code)) {
+      if (deferredRemote) deferredRemote.options.allowRetry = false;
+      clearRecovery(); emit("error", error);
+    }
+    else { emit("offline", error); scheduleRecovery(); }
+  }
+  function stopWatch() {
+    watchEpoch++; watching = false;
+    const stop = unsubscribe; unsubscribe = undefined; stop?.();
+  }
+  function ensureWatch() {
+    if (watching || !transport.watch || !uid || !ready || status === "error") return;
+    const token = generation, epoch = ++watchEpoch, owner = uid;
+    watching = true;
+    try {
+      const stop = transport.watch(owner, remote => {
+        if (token !== generation || epoch !== watchEpoch) return;
+        try { receiveRemote(remote); } catch (error) { emit("error", error); }
+      }, error => {
+        if (token !== generation || epoch !== watchEpoch) return;
+        stopWatch(); reportFailure(error);
+      });
+      if (token === generation && epoch === watchEpoch) unsubscribe = stop;
+      else stop?.();
+    } catch (error) {
+      if (token === generation && epoch === watchEpoch) { stopWatch(); reportFailure(error); }
+    }
+  }
+  function revisionOf(remote) {
+    const revision = remote?.revision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Revisão remota inválida; a carteira local foi preservada.");
+    return revision;
+  }
+  function scheduleDeferred() {
+    if (deferredTimer !== undefined || !deferredRemote || !uid) return;
+    const token = generation;
+    deferredTimer = setTimeout(() => {
+      deferredTimer = undefined;
+      if (token === generation) drainDeferred();
+    }, deferMs);
+  }
+  function drainDeferred() {
+    if (!deferredRemote || !ready) return;
+    if (status === "error" && !deferredRemote.options.allowRetry) return;
+    if (inFlight || !canApplyRemote()) { scheduleDeferred(); return; }
+    const next = deferredRemote; deferredRemote = undefined;
+    try { acceptRemote(next.value, next.options); ensureWatch(); } catch (error) { emit("error", error); }
+  }
+  function receiveRemote(remote, options = {}) {
+    const revision = revisionOf(remote);
+    if (revision < envelope.revision) {
+      if (status === "loading") emit("error", new Error("A versão remota é anterior à última revisão confirmada. A cópia local foi preservada."));
+      return;
+    }
+    if (inFlight || (status === "error" && !options.allowRetry) || (!options.discardPending && !canApplyRemote())) {
+      if (!deferredRemote || revision >= revisionOf(deferredRemote.value)) deferredRemote = { value: structuredClone(remote), options };
+      scheduleDeferred();
+    } else acceptRemote(remote, options);
+  }
   function read(owner) {
     const raw = (owner && storage.getItem(pendingKey(owner))) || storage.getItem(workspaceKey(owner));
     if (!raw) return { owner, revision: 0, pending: false, payload: emptyWorkspace() };
@@ -55,20 +134,27 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     return { ...saved, payload: normalizeWorkspace(saved.payload) };
   }
   function adopt(remote) {
-    envelope = { owner: uid, revision: remote?.revision || 0, pending: false, payload: normalizeWorkspace(remote?.payload || emptyWorkspace()) };
-    persist();
+    const next = { owner: uid, revision: revisionOf(remote), pending: false, payload: normalizeWorkspace(remote?.payload || emptyWorkspace()) };
+    persist(next); envelope = next;
     replace(envelope.payload);
   }
-  function acceptRemote(remote) {
-    const revision = remote?.revision || 0;
+  function acceptRemote(remote, { force = false, allowRetry = false, discardPending = false } = {}) {
+    const revision = revisionOf(remote);
+    if (revision < envelope.revision) return;
+    if (discardPending) { adopt(remote); emit("synced"); return; }
     if (envelope.pending) {
       if (revision !== envelope.revision) emit("conflict", new Error("A carteira foi alterada em outro dispositivo. Exporte suas alterações antes de carregar a versão da nuvem."));
-      else { emit("pending"); schedule(0); }
-    } else { adopt(remote); emit("synced"); }
+      else if (status !== "conflict" && (status !== "error" || allowRetry)) {
+        if (status === "error") persist();
+        emit("pending"); schedule(0);
+      }
+    } else if (force || revision > envelope.revision || (allowRetry && status === "error")) { adopt(remote); emit("synced"); }
+    else if (["loading", "offline"].includes(status) || allowRetry) emit("synced");
   }
   async function start(owner = null) {
     const token = ++generation;
-    clearTimeout(timer); unsubscribe?.(); unsubscribe = undefined; inFlight = undefined; ready = false;
+    clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined; deferredRemote = undefined;
+    stopWatch(); inFlight = undefined; ready = false;
     uid = owner; edit = 0; retryDelay = retryMs;
     // Limpa a memória antes de qualquer leitura ou espera de rede.
     replace(emptyWorkspace());
@@ -76,20 +162,17 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     catch (error) { envelope = null; emit("error", error); return; }
     if (!uid) { ready = true; emit("local"); return; }
     emit("loading");
+    let loaded = false;
     try {
       const remote = await transport.load(uid);
       if (token !== generation) return;
-      acceptRemote(remote);
-      unsubscribe = transport.watch?.(uid, remote => {
-        if (token !== generation || inFlight || envelope.pending || !canApplyRemote()) return;
-        try { if ((remote?.revision || 0) !== envelope.revision) acceptRemote(remote); }
-        catch (error) { emit("error", error); }
-      }, error => { if (token === generation) emit("offline", error); });
+      receiveRemote(remote, { force: true }); loaded = true;
     } catch (error) {
       if (token !== generation) return;
-      emit("offline", error);
-      schedule(retryDelay);
-    } finally { if (token === generation) ready = true; }
+      reportFailure(error);
+    } finally {
+      if (token === generation) { ready = true; if (loaded) ensureWatch(); drainDeferred(); }
+    }
   }
   function save(payload = data) {
     if (!ready || !envelope) throw new Error("Aguarde o carregamento da conta antes de salvar.");
@@ -102,7 +185,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   }
   async function flush() {
     clearTimeout(timer);
-    if (!uid || !ready || !envelope?.pending || status === "conflict") return;
+    if (!uid || !ready || !envelope?.pending || ["conflict", "error"].includes(status)) return;
     if (inFlight) return inFlight;
     const token = generation, owner = uid, version = edit;
     const payload = structuredClone(envelope.payload), expectedRevision = envelope.revision;
@@ -113,17 +196,19 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
         if (token !== generation) return;
         envelope.revision = revision;
         envelope.pending = edit !== version;
-        persist(); retryDelay = retryMs;
+        persist(); clearRecovery(); retryDelay = retryMs;
         emit(envelope.pending ? "pending" : "synced");
       } catch (error) {
         if (token !== generation) return;
-        if (error.code === "workspace/conflict") emit("conflict", error);
-        else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed"].includes(error.code)) emit("error", error);
-        else { emit("offline", error); retryDelay = Math.min(retryDelay * 2, 30000); }
+        reportFailure(error);
       } finally {
         if (token === generation) {
           inFlight = undefined;
-          if (envelope.pending && ["pending", "offline"].includes(status)) schedule(status === "offline" ? retryDelay : debounceMs);
+          drainDeferred();
+          if (token === generation) {
+            if (status !== "offline") ensureWatch();
+            if (envelope.pending && status === "pending") schedule();
+          }
         }
       }
     })();
@@ -131,16 +216,19 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     return operation;
   }
   async function refresh({ discardPending = false } = {}) {
-    if (!uid || inFlight || (!discardPending && !canApplyRemote())) return;
-    const token = generation;
+    if (!uid || !ready || !envelope || inFlight) return;
+    const token = generation, version = edit;
     try {
       const remote = await transport.load(uid);
       if (token !== generation) return;
-      if (discardPending) { adopt(remote); emit("synced"); }
-      else acceptRemote(remote);
-    } catch (error) { if (token === generation) emit("offline", error); }
+      if (discardPending && (inFlight || edit !== version)) return;
+      clearRecovery(); retryDelay = retryMs;
+      if (deferredRemote) deferredRemote.options.allowRetry = true;
+      receiveRemote(remote, { allowRetry: true, discardPending });
+      ensureWatch(); drainDeferred();
+    } catch (error) { if (token === generation) reportFailure(error); }
   }
-  function close() { ++generation; clearTimeout(timer); unsubscribe?.(); }
+  function close() { ++generation; ready = false; clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined; deferredRemote = undefined; stopWatch(); }
   function pendingDrafts() {
     if (!uid) return [];
     const drafts = [];
