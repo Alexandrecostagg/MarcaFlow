@@ -13,7 +13,7 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 
 | Recurso | Comportamento |
 |---|---|
-| Clientes, processos e documentos | Cadastro, edição e exclusão. Documentos são referências/metadados; não há upload de anexos. |
+| Clientes, processos e documentos | Cadastro, edição e exclusão. Clientes/processos paginados em 25 itens, busca e filtros combinados. Documentos são referências/metadados; não há upload de anexos. |
 | Persistência | Cache por conta, fila durável por aba, repetição após falha, revisão transacional e detecção de conflito. O indicador só mostra “Sincronizado” após confirmação do servidor. |
 | Financeiro | Honorários, faturas, GRUs pagas e despesas no mesmo workspace, sincronização e backup. |
 | RPI | Importação de XML/relatório JSON, identificação de despachos, origem da publicação e deduplicação. Datas são sugestões operacionais para revisão. |
@@ -51,6 +51,8 @@ O cache anterior (`marcaflow-v1`) e o financeiro antigo são preservados. O avis
 Edições são salvas primeiro no cache da conta e enviadas em sequência. Falhas mantêm a fila no dispositivo. Em conflito, a edição local permanece preservada; o botão **Carregar versão da nuvem** baixa uma cópia antes de substituir o estado local. Exporte os dados antes de limpar o navegador ou trocar de dispositivo com gravações pendentes.
 
 A carteira ainda ocupa um documento Firestore; há limite preventivo de 900 KB por workspace. Carteiras maiores exigirão migração para documentos por entidade, com ensaio e compatibilidade próprios.
+
+As listas de Clientes e Processos exibem 25 itens por página. A busca consulta toda a carteira; em Processos, preserva os filtros de status, etapa e classe e retorna à primeira página dos resultados. O seletor de página permite acesso direto ao final da lista. Paginar a interface não altera o documento nem reduz leituras do Firestore. `npm run benchmark:portfolio` reproduz o ensaio sintético descrito em [GUIDE.md](GUIDE.md).
 
 ## Publicação
 

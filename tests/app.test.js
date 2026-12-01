@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
+import { portfolioFixture } from './fixtures/portfolio.js';
 const dom = new JSDOM(await fs.readFile('public/index.html', 'utf8'), { url: 'http://localhost:3000/' });
 for (const key of ['window', 'document', 'localStorage', 'MutationObserver', 'CustomEvent', 'FormData', 'DOMParser', 'getComputedStyle']) globalThis[key] = dom.window[key];
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
@@ -19,6 +20,20 @@ const { buildPortalPayload, createPortalToken, portalId } = await import('../pub
 const click = selector => document.querySelector(selector).click();
 const submit = form => form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
 function fill(form, values) { for (const [name, value] of Object.entries(values)) form.elements[name].value = value; }
+function change(selector, value, type = 'change') {
+  const element = document.querySelector(selector); element.value = value;
+  element.dispatchEvent(new dom.window.Event(type, { bubbles: true }));
+}
+function resetListFilters() {
+  window.view = 'processes'; window.render();
+  for (const id of ['status-filter', 'stage-filter', 'class-filter']) document.getElementById(id).value = '';
+  change('#status-filter', ''); change('#global-search', '', 'input');
+}
+function usePortfolio(t, sizes) {
+  const previous = structuredClone(store.data);
+  store.setData(portfolioFixture(sizes)); resetListFilters();
+  t.after(() => { store.setData(previous); resetListFilters(); });
+}
 test.after(() => { clearInterval(Backup.timer); store.workspaceSession.close(); dom.window.close(); });
 
 test('cadastro e edição de cliente/processo persistem no workspace local', () => {
@@ -88,6 +103,75 @@ test('portal compartilha apenas os campos previstos e tokens imprevisíveis', as
   assert.equal(JSON.stringify(payload).includes('privado'), false); assert.equal(JSON.stringify(payload).includes('PRIVADAS'), false);
   const a = createPortalToken(), b = createPortalToken(); assert.notEqual(a, b); assert.match(await portalId(a), /^[a-f0-9]{64}$/);
   await assert.rejects(portalId('mf-client-previsivel'));
+});
+
+test('paginação permite acessar todos os processos sem duplicar nem omitir e preserva foco', t => {
+  usePortfolio(t, { clients: 51, processes: 80 });
+  const seen = [];
+  for (let page = 1; page <= 4; page++) {
+    change('#processes-page-select', String(page));
+    const rows = [...document.querySelectorAll('#process-table .process-row')];
+    assert.equal(rows.length, page === 4 ? 5 : 25);
+    seen.push(...rows.map(row => row.dataset.id));
+    assert.equal(document.activeElement.id, 'processes-page-select');
+  }
+  assert.equal(new Set(seen).size, 80); assert.equal(seen[79], 'synthetic-p-79');
+  assert.equal(document.getElementById('processes-page-next').disabled, true);
+  click('#processes-page-previous');
+  assert.equal(document.activeElement.id, 'processes-page-previous');
+  assert.equal(document.querySelector('.process-row').dataset.id, 'synthetic-p-50');
+  store.data.processes = store.data.processes.slice(0, 10); window.render();
+  assert.equal(document.querySelectorAll('.process-row').length, 10);
+  assert.equal(document.getElementById('processes-page-select').value, '1');
+});
+
+test('busca e atualização da carteira preservam filtros combinados e atualizam o total', t => {
+  usePortfolio(t, { clients: 51, processes: 80 });
+  change('#processes-page-select', '3');
+  change('#status-filter', 'Registrado'); change('#stage-filter', 'Registro'); change('#class-filter', '25');
+  assert.equal(document.querySelectorAll('.process-row').length, 13);
+  assert.match(document.getElementById('processes-list-summary').textContent, /de 13 processos/);
+  change('#global-search', 'Marca Sintética 0009', 'input');
+  window.dispatchEvent(new CustomEvent('marcaflow:workspace'));
+  assert.equal(document.querySelectorAll('.process-row').length, 1);
+  assert.equal(document.querySelector('.process-row').dataset.id, 'synthetic-p-9');
+  assert.equal(document.getElementById('status-filter').value, 'Registrado');
+  assert.equal(document.getElementById('stage-filter').value, 'Registro');
+  assert.equal(document.getElementById('class-filter').value, '25');
+  change('#global-search', 'Marca Sintética 0008', 'input');
+  assert.equal(document.querySelectorAll('.process-row').length, 0);
+  assert.match(document.getElementById('processes-list-summary').textContent, /0–0 de 0 processos/);
+  assert.equal(document.getElementById('processes-page-previous').disabled, true);
+  assert.equal(document.getElementById('processes-page-next').disabled, true);
+  click('#open-process-modal');
+  const form = document.getElementById('process-form');
+  fill(form, { brand: 'NOVO PROCESSO VISIVEL', clientId: 'synthetic-c-0', classes: '35', nextAction: 'Conferir' }); submit(form);
+  assert.match(document.querySelector('.process-row').textContent, /NOVO PROCESSO VISIVEL/);
+  assert.equal(document.getElementById('status-filter').value, '');
+  assert.equal(document.getElementById('global-search').value, '');
+});
+
+test('clientes paginados mostram a contagem completa e exclusão ajusta a última página', t => {
+  usePortfolio(t, { clients: 26, processes: 52 });
+  click('[data-view="clients"]'); click('#clients-page-next');
+  assert.equal(document.querySelectorAll('.client-card').length, 1);
+  assert.match(document.querySelector('.client-card-footer').textContent, /2 processo\(s\)/);
+  assert.equal(document.activeElement.id, 'clients-list-summary');
+  click('[data-client-edit]');
+  assert.equal(document.getElementById('client-form').elements.name.value, 'Titular Sintético 0025');
+  click('#delete-client-btn');
+  assert.equal(document.getElementById('clients-page-select').value, '1');
+  assert.equal(document.querySelectorAll('.client-card').length, 25);
+  assert.equal(store.data.processes.length, 52);
+  change('#global-search', 'Titular Sintético 0009', 'input');
+  assert.equal(document.querySelectorAll('.client-card').length, 1);
+  assert.match(document.getElementById('clients-list-summary').textContent, /de 1 cliente/);
+  click('#page-new-client');
+  const form = document.getElementById('client-form');
+  fill(form, { name: 'NOVO CLIENTE VISIVEL', document: 'TESTE', discountCategory: 'nao_elegivel' }); submit(form);
+  assert.match(document.querySelector('.client-card').textContent, /NOVO CLIENTE VISIVEL/);
+  assert.equal(document.getElementById('global-search').value, '');
+  assert.equal(document.getElementById('clients-page-select').value, '2');
 });
 
 test('trocar de conta e sair limpa a memória e os formulários', async () => {

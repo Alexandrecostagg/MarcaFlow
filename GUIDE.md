@@ -94,10 +94,21 @@ Retorno: preservar os caches e filas pendentes; selecionar o commit anterior e s
 
 ## Cobertura da modernização
 
-- Componentes/responsividade: eventos de formulários corrigidos; financeiro editável e navegação existente preservada. Novas abas/accordions/container queries não são necessários para esses fluxos.
+- Componentes/responsividade: listas de Clientes/Processos com 25 itens por página, seletor direto de página e controles com foco preservado. Teclado e largura de 390 px conferidos no navegador, sem transbordamento horizontal na lista de clientes. Novas abas/accordions/container queries não são necessários para esses fluxos.
 - Modais/ajuda: mantidos os dialogs nativos; formulários são limpos na troca de conta. Não foram introduzidos popovers ou dependências de posicionamento.
-- Desempenho: build e metadados verificáveis; processamento de RPI preserva fluxo em Python. Não há medição comparável de INP/LCP/CLS em produção, portanto não há promessa de melhoria de Core Web Vitals.
+- Desempenho: paginação reduz o DOM das listas; contagens de processos por cliente e busca de titulares usam índices temporários reconstruídos por renderização, sem cache compartilhado entre contas. Há comparação sintética abaixo. Não há medição comparável de INP/LCP/CLS em produção, portanto não há promessa de melhoria de Core Web Vitals.
 - Segurança/autenticação: isolamento, conflitos, validação de tokens/payloads, portal e CSP de scripts testados no escopo local/emulador. Passkeys permanecem opcionais no PR #1, sem ativação nesta entrega.
+
+### Ensaio das listas em 01/12/2026
+
+`npm run benchmark:portfolio` usa 500 clientes e 1.000 processos sintéticos, com 313.016 bytes no arquivo de exportação. SHA-256 da fixture: `c6fd996de0549efdc52c535250bda18e2d833922bf161152b1aa9b40a3c7afc2`. Foram cinco amostras após aquecimento em cada tela, na mesma máquina, com Node 22.23.4/JSDOM 31.0.1. Mede JavaScript e construção do DOM síncrona, sem layout/pintura, rede ou controle da carga de CPU do sistema. É ensaio de laboratório, não medição de INP/LCP/CLS ou p95 dos usuários.
+
+| Lista | Mediana anterior | Mediana final | Itens no DOM antes/depois | Elementos no conteúdo antes/depois |
+|---|---:|---:|---:|---:|
+| Clientes | 79,04 ms | 15,03 ms | 500 / 25 | 6.507 / 361 |
+| Processos | 179,67 ms | 18,24 ms | 1.000 / 25 | 13.040 / 413 |
+
+No navegador, a mesma fixture permitiu navegar pelo teclado e acessar diretamente a página 40 dos processos e a página 20 dos clientes. Status/etapa/classe continuaram selecionados ao buscar; a linha correta foi exibida. Em 390 px, controles de clientes couberam na largura e mantiveram foco após trocar de página. Não houve erros de console. Os testes de regressão cobrem alcance de todos os registros sem duplicação, resultado vazio, exclusão na última página, filtros preservados após atualização, contagem completa por cliente e visibilidade dos novos cadastros. A paginação não altera o formato do workspace nem o limite de 900 KB.
 
 ## Próximas decisões
 
