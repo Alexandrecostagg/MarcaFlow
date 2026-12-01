@@ -49,6 +49,7 @@ jobs:
           java-version: '21'
       - run: npm ci
       - run: npm run test:rules
+      - run: npm run test:auth
   security:
     runs-on: ubuntu-latest
     steps:

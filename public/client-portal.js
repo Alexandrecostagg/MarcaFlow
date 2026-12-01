@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
-import { getFirestore, doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js?v=2026.12.01";
+import { getFirestore, connectFirestoreEmulator, doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+import { selectFirebaseRuntime } from "./firebase-runtime.js?v=2026.12.01";
 import { portalId } from "./portal.js?v=2026.12.01";
 import { escapeHtml } from "./utils.js?v=2026.12.01";
 
@@ -9,7 +9,9 @@ async function loadPortal() {
   try {
     const token = new URLSearchParams(location.hash.slice(1)).get("token");
     const id = await portalId(token);
-    const db = getFirestore(initializeApp(firebaseConfig));
+    const runtime = selectFirebaseRuntime(new URL(location.href));
+    const db = getFirestore(initializeApp(runtime.config));
+    if (runtime.emulator) connectFirestoreEmulator(db, "127.0.0.1", 8088);
     const snapshot = await getDocFromServer(doc(db, "client_portals", id));
     if (!snapshot.exists()) throw new Error("Link indisponível.");
     const { payload, createdAt, expiresAt } = snapshot.data();

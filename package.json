@@ -11,11 +11,15 @@
     "build": "node scripts/build.js",
     "dev": "node scripts/serve.js",
     "deploy": "node scripts/deploy.js",
+    "deploy:local": "node scripts/deploy.js --local-session",
     "deploy:cloudflare": "npm run deploy",
     "deploy:firebase": "firebase deploy --only firestore:rules --project marcaflow-inpi",
     "backup": "node scripts/backup.js",
     "test:rules": "firebase emulators:exec --only firestore --project demo-marcaflow \"node --test tests/firestore.rules.mjs\"",
-    "check": "npm run lint && npm test && npm run build"
+    "check": "npm run lint && npm test && npm run build",
+    "dev:emulators": "firebase emulators:start --only auth,firestore --project demo-marcaflow",
+    "dev:homologation": "node scripts/serve.js --emulators",
+    "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\""
   },
   "keywords": [
     "marca",

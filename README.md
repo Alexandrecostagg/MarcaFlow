@@ -34,10 +34,13 @@ npm ci
 npm run dev
 npm run check
 npm run test:rules
+npm run test:auth
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
 O servidor local fica em `http://127.0.0.1:3000`. Os testes do Firestore usam exclusivamente o projeto fictício `demo-marcaflow`, na porta 8088, sem gravar dados de produção. A interface em modo local não exige conta.
+
+Para conferir o login com dados sintéticos, execute `npm run dev:emulators` e, em outro terminal, `npm run dev:homologation`. Abra `http://127.0.0.1:3400/?emulator=1`. Somente essa seleção explícita em loopback troca a configuração para o projeto fictício; não há fallback para produção. O Auth local usa a porta 9099. `npm run test:auth` valida duas sessões, duas contas, sincronização, isolamento, expiração/revogação do portal e saída.
 
 `npm run build` valida sintaxe, ligação dos módulos e arquivos referenciados, e gera `public/build-info.json` com commit e hash do código. Não é uma mensagem de sucesso fictícia.
 
@@ -54,6 +57,8 @@ A carteira ainda ocupa um documento Firestore; há limite preventivo de 900 KB p
 A CI executa lint, testes, build, testes Python, regras no emulador, auditoria de dependências e verificação de segredos/CSP. A `main` exige PR e quatro checks do GitHub Actions: qualidade em Node 22/24, regras Firestore e segurança. A proteção também vale para administradores, bloqueia force push/exclusão e exige a branch atualizada. A publicação é uma ação explícita via `workflow_dispatch`, na `main`, com o ambiente `production`.
 
 Credenciais necessárias no GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` e `FIREBASE_SERVICE_ACCOUNT`. Valores ausentes interrompem a publicação. Nunca coloque a conta de serviço no código, no frontend ou no Git.
+
+Alternativamente, `npm run deploy:local` usa as sessões já autenticadas de Firebase CLI e Wrangler no computador do operador, exige checkout limpo na `main` e executa as mesmas verificações, incluindo autenticação no emulador. Essa opção é bloqueada na CI. Não exige criar credenciais permanentes para esta publicação.
 
 O deploy aplica as regras, publica os assets/funções e confere a versão em `/build-info.json` e a liveness em `/api/health`. Esse endpoint não comprova acesso ao banco nem disponibilidade do provedor de IA. A validação autenticada de homologação continua necessária antes de liberar usuários reais.
 

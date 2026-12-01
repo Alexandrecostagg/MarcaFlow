@@ -151,7 +151,7 @@ async function generateClientLink(clientId) {
   try { save(); }
   catch (error) { await window.marcaFlowCloud.revokeClientPortal(id); throw error; }
   const baseUrl = window.location.origin;
-  return `${baseUrl}/client-dashboard.html#token=${token}`;
+  return `${baseUrl}/client-dashboard.html${window.marcaFlowCloud.emulator ? "?emulator=1" : ""}#token=${token}`;
 }
 
 async function revokeClientLinks(clientId) {

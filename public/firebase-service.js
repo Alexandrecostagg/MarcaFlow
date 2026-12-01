@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
 import {
   getAuth,
+  connectAuthEmulator,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut
@@ -9,6 +10,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  connectFirestoreEmulator,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -16,13 +18,18 @@ import {
   deleteDoc,
   Timestamp
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js?v=2026.12.01";
+import { selectFirebaseRuntime } from "./firebase-runtime.js?v=2026.12.01";
 import { createFirebaseWorkspaceTransport } from "./firebase-workspace.js?v=2026.12.01";
 import { createPortalToken, portalId } from "./portal.js?v=2026.12.01";
 
-const app = initializeApp(firebaseConfig);
+const runtime = selectFirebaseRuntime(new URL(location.href));
+const app = initializeApp(runtime.config);
 const auth = getAuth(app);
 const db = getFirestore(app);
+if (runtime.emulator) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099");
+  connectFirestoreEmulator(db, "127.0.0.1", 8088);
+}
 
 const transport = createFirebaseWorkspaceTransport({ auth, db, sdk: { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } });
 
@@ -63,6 +70,7 @@ async function getIdToken() {
 }
 
 window.marcaFlowCloud = {
+  emulator: runtime.emulator,
   auth,
   login,
   logout,

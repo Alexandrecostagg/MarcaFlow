@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { emptyWorkspace } from '../public/workspace.js';
-import { encryptBackup, decryptBackup } from '../scripts/backup-crypto.js';
+import { encryptBackup, decryptBackup, encryptFirestoreSnapshot, decryptFirestoreSnapshot } from '../scripts/backup-crypto.js';
 const keys = generateKeyPairSync('rsa', { modulusLength: 3072, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 test('cópia externa criptografada restaura carteira e financeiro; recibo impede restauração parcial', t => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'marcaflow-recovery-'));
@@ -26,4 +26,11 @@ test('autenticação criptográfica detecta adulteração mesmo com novo recibo'
   const envelope = JSON.parse(encryptBackup(emptyWorkspace(), keys.publicKey));
   const raw = Buffer.from(envelope.ciphertext, 'base64'); raw[0] ^= 255; envelope.ciphertext = raw.toString('base64');
   assert.throws(() => decryptBackup(Buffer.from(JSON.stringify(envelope)), keys.privateKey));
+});
+test('snapshot completo preserva campos Firestore e regras sem texto em claro', () => {
+  const snapshot = { format: 'marcaflow-firestore-snapshot', version: 1, projectId: 'marcaflow-inpi', documents: [{ name: 'projects/marcaflow-inpi/databases/(default)/documents/test/sintetico', fields: { value: { stringValue: 'DADO SINTETICO' } } }], rules: { files: [{ name: 'firestore.rules', content: 'rules_version = "2";' }] } };
+  const encrypted = encryptFirestoreSnapshot(snapshot, keys.publicKey);
+  assert.equal(encrypted.includes('DADO SINTETICO'), false);
+  assert.deepEqual(decryptFirestoreSnapshot(encrypted, keys.privateKey), snapshot);
+  assert.throws(() => encryptFirestoreSnapshot({ ...snapshot, projectId: 'outro' }, keys.publicKey));
 });
