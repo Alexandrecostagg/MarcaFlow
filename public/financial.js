@@ -4,7 +4,7 @@
  */
 
 import { data, client, save } from "./store.js?v=2026.12.01";
-import { escapeHtml, downloadJson } from "./utils.js?v=2026.12.01";
+import { escapeHtml, downloadJson, guardWorkspaceAction } from "./utils.js?v=2026.12.01";
 import { formatMoney } from "./business.js?v=2026.12.01";
 
 function financialData() { return data.financial; }
@@ -18,7 +18,7 @@ function positiveAmount(value) {
 /**
  * Adiciona honorário a um processo
  */
-function addHonorario(processId, details) {
+function addHonorario(processId, details, staged = () => {}) {
   const honorario = {
     id: crypto.randomUUID(),
     processId,
@@ -31,6 +31,7 @@ function addHonorario(processId, details) {
   };
   
   financialData().honorarios.push(honorario);
+  staged(honorario);
   saveFinancialData();
   return honorario;
 }
@@ -38,7 +39,7 @@ function addHonorario(processId, details) {
 /**
  * Adiciona fatura
  */
-function addFatura(clientId, items = [], details = {}) {
+function addFatura(clientId, items = [], details = {}, staged = () => {}) {
   const fatura = {
     id: crypto.randomUUID(),
     clientId,
@@ -51,6 +52,7 @@ function addFatura(clientId, items = [], details = {}) {
   };
   
   financialData().faturas.push(fatura);
+  staged(fatura);
   saveFinancialData();
   return fatura;
 }
@@ -58,7 +60,7 @@ function addFatura(clientId, items = [], details = {}) {
 /**
  * Adiciona GRU paga
  */
-function addGRUPaid(processId, details) {
+function addGRUPaid(processId, details, staged = () => {}) {
   const gru = {
     id: crypto.randomUUID(),
     processId,
@@ -71,6 +73,7 @@ function addGRUPaid(processId, details) {
   };
   
   financialData().grus.push(gru);
+  staged(gru);
   saveFinancialData();
   return gru;
 }
@@ -78,7 +81,7 @@ function addGRUPaid(processId, details) {
 /**
  * Adiciona despesa
  */
-function addExpense(details) {
+function addExpense(details, staged = () => {}) {
   const expense = {
     id: crypto.randomUUID(),
     type: details.type || "other",
@@ -89,6 +92,7 @@ function addExpense(details) {
   };
   
   financialData().expenses.push(expense);
+  staged(expense);
   saveFinancialData();
   return expense;
 }
@@ -199,7 +203,7 @@ function renderEntries() {
   return `<div class="panel"><div class="panel-header"><h3>Lançamentos</h3></div><div class="table-wrap"><table><thead><tr><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody>${rows.join("") || '<tr><td colspan="5">Nenhum lançamento.</td></tr>'}</tbody></table></div></div>`;
 }
 function showFinancialForm(kind, id) {
-  const current = financialData()[kind].find(item => item.id === id);
+  let current = financialData()[kind].find(item => item.id === id);
   const needsProcess = ["honorarios", "grus"].includes(kind);
   const needsClient = kind === "faturas";
   if ((needsProcess && !data.processes.length) || (needsClient && !data.clients.length)) {
@@ -213,7 +217,7 @@ function showFinancialForm(kind, id) {
   const values = { description: current?.description || current?.items?.[0]?.description || "", value: current?.total ?? current?.value ?? "", date: current?.dueDate || current?.paymentDate || current?.date || new Date().toISOString().slice(0, 10), status: "pending", ...current };
   for (const [name, value] of Object.entries(values)) if (form.elements[name]) form.elements[name].value = value;
   document.getElementById("cancel-financial").addEventListener("click", () => formArea.replaceChildren());
-  form.addEventListener("submit", event => {
+  form.addEventListener("submit", guardWorkspaceAction(event => {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
     const value = Number(fields.value);
@@ -223,24 +227,24 @@ function showFinancialForm(kind, id) {
       Object.assign(current, details);
       if (kind === "faturas") { current.total = value; current.items = [{ description: fields.description, value }]; }
       save();
-    } else if (kind === "honorarios") addHonorario(fields.processId, details);
-    else if (kind === "faturas") addFatura(fields.clientId, [{ description: fields.description, value }], details);
-    else if (kind === "grus") addGRUPaid(fields.processId, details);
-    else addExpense(details);
+    } else if (kind === "honorarios") addHonorario(fields.processId, details, entry => { current = entry; });
+    else if (kind === "faturas") addFatura(fields.clientId, [{ description: fields.description, value }], details, entry => { current = entry; });
+    else if (kind === "grus") addGRUPaid(fields.processId, details, entry => { current = entry; });
+    else addExpense(details, entry => { current = entry; });
     window.render();
-  });
+  }));
   form.querySelector("input").focus();
 }
 function bindFinancialEvents() {
   for (const [id, kind] of Object.entries({ "add-honorario": "honorarios", "add-fatura": "faturas", "add-gru": "grus", "add-expense": "expenses" })) document.getElementById(id)?.addEventListener("click", () => showFinancialForm(kind));
   document.getElementById("export-financial")?.addEventListener("click", exportFinancialData);
   document.querySelectorAll("[data-financial-edit]").forEach(button => button.addEventListener("click", () => { const [kind, id] = button.dataset.financialEdit.split(":"); showFinancialForm(kind, id); }));
-  document.querySelectorAll("[data-financial-remove]").forEach(button => button.addEventListener("click", () => {
+  document.querySelectorAll("[data-financial-remove]").forEach(button => button.addEventListener("click", guardWorkspaceAction(() => {
     if (!confirm("Excluir este lançamento?")) return;
     const [kind, id] = button.dataset.financialRemove.split(":");
     data.financial[kind] = data.financial[kind].filter(item => item.id !== id);
     save(); window.render();
-  }));
+  })));
 }
 
 // Expor para uso global

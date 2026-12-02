@@ -1,0 +1,10 @@
+{
+  "name": "tar",
+  "version": "8.0.5-marcaflow.1",
+  "private": true,
+  "description": "Ponte de extração por stream Node para os consumidores Firebase de tar 8",
+  "license": "MIT",
+  "main": "index.cjs",
+  "engines": { "node": ">=22.22.2" },
+  "dependencies": { "tar-modern": "npm:tar@8.0.5" }
+}

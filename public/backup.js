@@ -29,6 +29,7 @@ const Backup = {
     } catch (error) { this.notifyError(error); return false; }
   },
   importWorkspace(text, { confirmRestore = () => confirm("Substituir a carteira desta conta por este backup? A carteira atual será preservada em uma cópia local.") } = {}) {
+    if (workspaceSession.hasUnpersistedChanges) throw new Error("Salve novamente ou exporte as alterações em memória antes de restaurar outra carteira.");
     const parsed = validateJsonPayload(text);
     const source = parsed?.format === "marcaflow-backup" || parsed?.workspace ? parsed.workspace : parsed;
     if (!source || !["clients", "processes", "documents", "financial"].some(key => key in source)) throw new Error("Backup inválido: coleções não encontradas.");
@@ -37,7 +38,7 @@ const Backup = {
     if (!this.manualBackup("antes da restauração")) throw new Error("Não foi possível preservar a carteira atual. Exporte os dados antes de restaurar.");
     const previous = this.snapshot();
     try { setData(restored); save(); }
-    catch (error) { setData(previous); throw error; }
+    catch (error) { setData(previous); workspaceSession.rollbackMemoryDraft(previous); throw error; }
     return true;
   },
   restoreBackup(id) {

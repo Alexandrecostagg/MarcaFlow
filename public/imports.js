@@ -1,4 +1,4 @@
-import { data, client, processById, save, setData, ensureCollections } from "./store.js?v=2026.12.01";
+import { data, client, processById, save, setData, ensureCollections, workspaceSession } from "./store.js?v=2026.12.01";
 import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
 import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.12.01";
 import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
@@ -89,6 +89,7 @@ function standardizeImportedProcess(record, workspace = data) {
 }
 
 function importPortfolio(text, fileName) {
+  if (workspaceSession.hasUnpersistedChanges) throw new Error("Salve ou exporte as alterações em memória antes de importar outra carteira.");
   const parsed = fileName.toLowerCase().endsWith(".csv") ? parseCsv(text) : validateJsonPayload(text);
   const records = Array.isArray(parsed) ? parsed : (parsed.processes || []);
   if (!records.length) throw new Error("O arquivo não contém processos para importar.");
@@ -96,7 +97,7 @@ function importPortfolio(text, fileName) {
   const next = normalizeWorkspace(data);
   records.forEach(record => standardizeImportedProcess(record, next));
   try { setData(next); ensureCollections(); save(); }
-  catch (error) { setData(previous); throw error; }
+  catch (error) { setData(previous); workspaceSession.rollbackMemoryDraft(previous); throw error; }
   window.view = "processes";
   window.render();
   alert(`${records.length} processo(s) importado(s). Revise os campos de prazo e a publicação oficial da RPI antes de qualquer providência.`);

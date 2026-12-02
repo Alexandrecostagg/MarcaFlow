@@ -48,7 +48,7 @@ Para conferir o login com dados sintéticos, execute `npm run dev:emulators` e, 
 
 O cache anterior (`marcaflow-v1`) e o financeiro antigo são preservados. O aviso **Exportar dados anteriores** permite baixar a carteira e restaurá-la explicitamente na conta correta. O sistema não atribui dados antigos ou do modo local à próxima pessoa que entrar.
 
-Edições são salvas primeiro no cache da conta e enviadas em sequência. Falhas mantêm a fila no dispositivo. Em conflito, a edição local permanece preservada; o botão **Carregar versão da nuvem** baixa uma cópia antes de substituir o estado local. Exporte os dados antes de limpar o navegador ou trocar de dispositivo com gravações pendentes.
+Edições são salvas primeiro no cache da conta e enviadas em sequência. Falhas de rede mantêm a fila no dispositivo. Se a gravação local falhar, **Não salvo** informa que a tentativa está apenas na memória da página: exporte antes de fechar, recarregar ou sair. Após liberar o armazenamento, **Tentar salvar novamente** recupera a gravação, inclusive sem login. Em conflito, a edição local permanece preservada; o botão **Carregar versão da nuvem** baixa uma cópia antes de substituir o estado local. Exporte os dados antes de limpar o navegador ou trocar de dispositivo com gravações pendentes.
 
 A recuperação após desconexão restabelece a escuta remota. Respostas antigas não substituem revisões mais novas, e atualizações recebidas durante uma edição são aplicadas após o fechamento do formulário quando não houver conflito. Trocar de conta limpa essa fila remota. Falhas de permissão ou de armazenamento interrompem a repetição automática até nova tentativa explícita.
 

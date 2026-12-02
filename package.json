@@ -7,7 +7,7 @@
     "test": "node tests/run.js && node --test tests/*.test.js",
     "test:watch": "node --test --watch tests/*.test.js",
     "test:ci": "npm test",
-    "lint": "eslint public functions scripts tests eslint.config.js",
+    "lint": "eslint public functions scripts tests tools eslint.config.js",
     "build": "node scripts/build.js",
     "dev": "node scripts/serve.js",
     "deploy": "node scripts/deploy.js",
@@ -40,6 +40,7 @@
     "firebase-tools": "^15.23.0",
     "globals": "^17.15.0",
     "jsdom": "^31.0.1",
+    "tar": "file:tools/tar-compat",
     "wrangler": "^4.118.0"
   },
   "type": "module",
@@ -48,7 +49,7 @@
   },
   "overrides": {
     "@grpc/grpc-js": "1.14.7",
-    "tar": "7.5.21",
+    "tar": "$tar",
     "ws": "8.23.1"
   }
 }

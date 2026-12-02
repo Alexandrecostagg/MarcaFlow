@@ -2,7 +2,7 @@ import { formatMoney, formatDate } from "./business.js?v=2026.12.01";
 import { escapeHtml } from "./utils.js?v=2026.12.01";
 import { recommendedClasses, calculateEstimate, suggestedDiscountCategory, discountAssessment, discountCategoryOptions, discountStatusBadge, availabilityRisk, parseClasses } from "./business.js?v=2026.12.01";
 import { data, client } from "./store.js?v=2026.12.01";
-import { openModal, closeModal } from "./utils.js?v=2026.12.01";
+import { openModal, closeModal, guardWorkspaceAction, stageFormRecord } from "./utils.js?v=2026.12.01";
 
 function tokenize(text) {
   return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(token => token.length > 2);
@@ -54,9 +54,9 @@ function handleClassificationIntake(event) {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   values.currentOffer = `${values.currentOffer} ${values.operation}`;
-  const record = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...values, suggestions: recommendedClasses(values) };
-  data.diagnoses.unshift(record);
+  const record = stageFormRecord(event.currentTarget, data.diagnoses, { ...values, suggestions: recommendedClasses(values) });
   window.save();
+  delete event.currentTarget.dataset.stagedId;
   const answer = document.getElementById("agent-answer");
   answer.innerHTML = classificationResultAnswer(record);
   bindAgentAnswerEvents(answer);
@@ -141,15 +141,15 @@ function feePaymentPlan(record) {
 
 function bindAgentAnswerEvents(container) {
   container?.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => { window.view = button.dataset.go; window.render(); }));
-  container?.querySelector("#class-intake-form")?.addEventListener("submit", handleClassificationIntake);
-  container?.querySelectorAll("[data-classification-discount]").forEach((select) => select.addEventListener("change", (event) => {
+  container?.querySelector("#class-intake-form")?.addEventListener("submit", guardWorkspaceAction(handleClassificationIntake));
+  container?.querySelectorAll("[data-classification-discount]").forEach((select) => select.addEventListener("change", guardWorkspaceAction((event) => {
     const record = data.diagnoses.find((item) => item.id === event.target.dataset.classificationDiscount);
     if (!record) return;
     record.discountCategory = event.target.value;
     window.save();
     container.innerHTML = classificationResultAnswer(record);
     bindAgentAnswerEvents(container);
-  }));
+  })));
   container?.querySelectorAll("[data-start-availability]").forEach((button) => button.addEventListener("click", () => {
     const record = data.diagnoses.find((item) => item.id === button.dataset.startAvailability);
     const brand = container.querySelector(`[data-availability-brand="${button.dataset.startAvailability}"]`)?.value || record?.brand || "";
