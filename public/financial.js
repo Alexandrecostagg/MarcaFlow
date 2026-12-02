@@ -9,6 +9,8 @@ import { formatMoney } from "./business.js?v=2026.12.01";
 
 function financialData() { return data.financial; }
 function saveFinancialData() { save(); }
+// Somar centavos inteiros evita resíduos decimais nos totais e no saldo.
+function sumCents(entries, field) { return entries.reduce((sum, entry) => sum + Math.round(entry[field] * 100), 0); }
 function positiveAmount(value) {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 999999999) throw new Error("Informe um valor positivo e válido.");
@@ -40,12 +42,13 @@ function addHonorario(processId, details, staged = () => {}) {
  * Adiciona fatura
  */
 function addFatura(clientId, items = [], details = {}, staged = () => {}) {
+  const normalizedItems = items.map(item => ({ ...item, value: positiveAmount(item.value) }));
   const fatura = {
     id: crypto.randomUUID(),
     clientId,
     clientName: client(clientId).name,
-    items,
-    total: items.reduce((sum, item) => sum + positiveAmount(item.value), 0),
+    items: normalizedItems,
+    total: sumCents(normalizedItems, "value") / 100,
     dueDate: details.dueDate || "",
     status: details.status || "pending", // pending, paid, overdue
     issueDate: new Date().toISOString().slice(0, 10)
@@ -66,6 +69,7 @@ function addGRUPaid(processId, details, staged = () => {}) {
     processId,
     clientId: data.processes.find(p => p.id === processId)?.clientId,
     code: details.code || "",
+    description: details.description || "",
     value: positiveAmount(details.value),
     paymentDate: details.paymentDate || new Date().toISOString().slice(0, 10),
     receipt: details.receipt || "",
@@ -101,34 +105,20 @@ function addExpense(details, staged = () => {}) {
  * Calcula totais financeiros
  */
 function calculateFinancialTotals() {
-  const honorariosTotal = financialData().honorarios
-    .filter(h => h.status === "paid")
-    .reduce((sum, h) => sum + h.value, 0);
-  
-  const faturasTotal = financialData().faturas
-    .filter(f => f.status === "paid")
-    .reduce((sum, f) => sum + f.total, 0);
-  
-  const grusTotal = financialData().grus
-    .reduce((sum, g) => sum + g.value, 0);
-  
-  const expensesTotal = financialData().expenses
-    .reduce((sum, e) => sum + e.value, 0);
-  
-  const receivable = financialData().honorarios
-    .filter(h => ["pending", "overdue"].includes(h.status))
-    .reduce((sum, h) => sum + h.value, 0) +
-    financialData().faturas
-    .filter(f => ["pending", "overdue"].includes(f.status))
-    .reduce((sum, f) => sum + f.total, 0);
-  
+  const financial = financialData();
+  const honorariosTotal = sumCents(financial.honorarios.filter(item => item.status === "paid"), "value");
+  const faturasTotal = sumCents(financial.faturas.filter(item => item.status === "paid"), "total");
+  const grusTotal = sumCents(financial.grus, "value");
+  const expensesTotal = sumCents(financial.expenses, "value");
+  const receivable = sumCents(financial.honorarios.filter(item => ["pending", "overdue"].includes(item.status)), "value")
+    + sumCents(financial.faturas.filter(item => ["pending", "overdue"].includes(item.status)), "total");
   return {
-    honorariosPaid: honorariosTotal,
-    honorariosPending: receivable,
-    faturasPaid: faturasTotal,
-    grusPaid: grusTotal,
-    expenses: expensesTotal,
-    netIncome: honorariosTotal + faturasTotal - expensesTotal
+    honorariosPaid: honorariosTotal / 100,
+    honorariosPending: receivable / 100,
+    faturasPaid: faturasTotal / 100,
+    grusPaid: grusTotal / 100,
+    expenses: expensesTotal / 100,
+    netIncome: (honorariosTotal + faturasTotal - expensesTotal) / 100
   };
 }
 

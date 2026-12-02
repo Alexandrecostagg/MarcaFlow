@@ -126,6 +126,45 @@ test('fatura vencida participa do saldo a receber e mantém o status ao editar',
   assert.equal(window.calculateFinancialTotals().honorariosPending, 75);
 });
 
+test('GRU mantém descrição, código, data e comprovante no cadastro e backup', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  click('[data-view="financial"]'); click('#add-gru');
+  let form = document.getElementById('financial-entry-form');
+  fill(form, { description: 'GRU sintética de teste', value: '12.30', date: '2026-11-20', code: 'QA-GRU', receipt: 'Referência sintética' }); submit(form);
+  const entry = store.load().financial.grus.at(-1);
+  assert.equal(entry.description, 'GRU sintética de teste');
+  assert.equal(entry.paymentDate, '2026-11-20'); assert.equal(entry.code, 'QA-GRU');
+  assert.equal(entry.receipt, 'Referência sintética'); assert.equal(entry.value, 12.3);
+  assert.equal(JSON.parse(JSON.stringify(Backup.snapshot())).financial.grus.at(-1).description, entry.description);
+  click(`[data-financial-edit="grus:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.description.value, entry.description);
+  assert.equal(form.elements.code.value, entry.code); assert.equal(form.elements.receipt.value, entry.receipt);
+  assert.equal(form.elements.date.value, entry.paymentDate);
+  fill(form, { description: 'GRU revisada' }); submit(form);
+  assert.equal(store.load().financial.grus.at(-1).description, 'GRU revisada');
+});
+
+test('fatura soma itens em centavos e preserva o total na serialização', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ description: 'Item A', value: 0.1 }, { description: 'Item B', value: 0.2 }]);
+  assert.equal(invoice.total, 0.3);
+  const exported = JSON.parse(JSON.stringify(Backup.snapshot())).financial.faturas.find(item => item.id === invoice.id);
+  assert.equal(exported.total, 0.3); assert.deepEqual(exported.items.map(item => item.value), [0.1, 0.2]);
+});
+
+test('totais financeiros e renda líquida somam centavos sem resíduos decimais', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.setData({ ...previous, financial: {
+    honorarios: [{ id: 'h1', value: 0.1, status: 'paid' }, { id: 'h2', value: 0.2, status: 'paid' }, { id: 'hp', value: 0.1, status: 'pending' }, { id: 'hc', value: 50, status: 'cancelled' }],
+    faturas: [{ id: 'f1', total: 0.1, status: 'paid' }, { id: 'f2', total: 0.2, status: 'paid' }, { id: 'fv', total: 0.2, status: 'overdue' }, { id: 'fc', total: 50, status: 'cancelled' }],
+    grus: [{ id: 'g1', value: 0.1 }, { id: 'g2', value: 0.2 }], expenses: [{ id: 'e1', value: 0.1 }, { id: 'e2', value: 0.2 }]
+  } });
+  assert.deepEqual(window.calculateFinancialTotals(), { honorariosPaid: 0.3, honorariosPending: 0.3, faturasPaid: 0.3, grusPaid: 0.3, expenses: 0.3, netIncome: 0.3 });
+});
+
 test('importação de carteira é atômica e reimportar RPI não duplica despachos', async () => {
   const before = JSON.stringify(store.data);
   assert.throws(() => imports.importPortfolio('marca;titular;classes\nPRIMEIRA;Cliente;35\nINVALIDA;;', 'teste.csv'));
