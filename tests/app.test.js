@@ -154,6 +154,57 @@ test('fatura soma itens em centavos e preserva o total na serialização', t => 
   assert.equal(exported.total, 0.3); assert.deepEqual(exported.items.map(item => item.value), [0.1, 0.2]);
 });
 
+test('editar status, cliente e data da fatura preserva todos os itens e seus metadados', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.data.clients.push({ id: 'invoice-client-two', name: 'Novo cliente da fatura' });
+  const items = [{ id: 'item-a', description: 'Serviço A', value: 10.1, reference: 'QA-A' }, { id: 'item-b', description: 'Serviço B', value: 20.2, reference: 'QA-B' }];
+  const invoice = window.addFatura(store.data.clients[0].id, items, { status: 'pending', dueDate: '2026-12-10' });
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  fill(form, { status: 'paid', date: '2026-12-15', clientId: 'invoice-client-two' }); submit(form);
+  const saved = store.load().financial.faturas.find(item => item.id === invoice.id);
+  assert.deepEqual(saved.items, items);
+  assert.equal(saved.total, 30.3); assert.equal(saved.status, 'paid'); assert.equal(saved.dueDate, '2026-12-15');
+  assert.equal(saved.clientId, 'invoice-client-two'); assert.equal(saved.clientName, 'Novo cliente da fatura');
+});
+
+test('editar valores dos itens recalcula total e recupera falha de quota sem duplicar a fatura', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ id: 'a', description: 'Item A', value: 1.1 }, { id: 'b', description: 'Item B', value: 2.2, reference: 'PRESERVAR' }]);
+  const count = store.data.financial.faturas.length;
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.value.readOnly, true);
+  fill(form, { 'invoice-description-1': 'Item B revisado', 'invoice-value-0': '0.20', 'invoice-value-1': '0.10' });
+  form.elements['invoice-value-1'].dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(form.elements.value.value, '0.30');
+  const release = blockWorkspaceStorage(t); submit(form);
+  assert.equal(store.workspaceSession.status, 'unsaved'); assert.equal(form.isConnected, true);
+  assert.equal(JSON.parse(localStorage.getItem(store.workspaceKey(null))).payload.financial.faturas.find(item => item.id === invoice.id).total, 3.3);
+  release(); fill(form, { 'invoice-value-1': '0.40' }); submit(form);
+  const saved = JSON.parse(JSON.stringify(Backup.snapshot())).financial.faturas.find(item => item.id === invoice.id);
+  assert.equal(saved.total, 0.6); assert.equal(saved.items.length, 2);
+  assert.equal(saved.items[1].description, 'Item B revisado'); assert.equal(saved.items[1].reference, 'PRESERVAR');
+  assert.equal(saved.items[1].id, 'b'); assert.equal(store.load().financial.faturas.length, count);
+  assert.equal(Object.keys(saved).some(key => key.startsWith('invoice-')), false);
+});
+
+test('item inválido não altera a fatura nem a cópia salva', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ description: 'Item A', value: 10 }, { description: 'Item B', value: 20 }]);
+  const before = structuredClone(invoice), cached = localStorage.getItem(store.workspaceKey(null)), errors = browserErrors.length;
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  fill(form, { 'invoice-value-1': '-1' }); submit(form);
+  assert.match(messages.at(-1), /valor positivo/); assert.deepEqual(invoice, before);
+  fill(form, { 'invoice-value-1': '20', 'invoice-description-1': '   ' }); submit(form);
+  assert.match(messages.at(-1), /descrição de cada item/); assert.deepEqual(invoice, before);
+  assert.equal(localStorage.getItem(store.workspaceKey(null)), cached); assert.equal(browserErrors.length, errors);
+});
+
 test('totais financeiros e renda líquida somam centavos sem resíduos decimais', t => {
   const previous = structuredClone(store.data);
   t.after(() => { store.setData(previous); store.save(); window.render(); });
