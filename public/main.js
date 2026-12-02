@@ -833,8 +833,6 @@ document.getElementById("process-form").addEventListener("submit", guardWorkspac
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   values.flowStage ||= flowStageByStatus[values.status] || "Busca prévia";
-  values.lastDispatchName = "";
-  values.lastPublicationDate = "";
   if (editingProcessId) {
     const target = data.processes.find(p => p.id === editingProcessId);
     if (target) {
@@ -849,7 +847,7 @@ document.getElementById("process-form").addEventListener("submit", guardWorkspac
     }
   }
   editingProcessId = crypto.randomUUID();
-  data.processes.unshift({ id: editingProcessId, ...values });
+  data.processes.unshift({ id: editingProcessId, lastDispatchName: "", lastPublicationDate: "", ...values });
   listPages.clients = listPages.processes = 1;
   Object.assign(processFilters, { status: "", stage: "", className: "" });
   query = "";

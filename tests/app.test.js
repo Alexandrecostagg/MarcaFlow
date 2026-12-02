@@ -88,6 +88,36 @@ test('importação de carteira é atômica e reimportar RPI não duplica despach
   imports.importRpiXml(xml, 'RM-DEMO.xml'); assert.equal(store.data.movements.length, count); assert.equal(count, 1);
 });
 
+test('editar processo mantém a última publicação e impede regressão por RPI antiga', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0];
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-RECENTE', publicationDate: '2026-12-02', movements: [{
+    processNumber: process.number, dispatchCode: 'QA-REGISTRO', dispatchName: 'Registro sintético',
+    status: 'Registrado', legalDeadline: '2027-01-20', internalDeadline: '2027-01-10'
+  }] }), 'recente.json');
+  const publication = Object.fromEntries(['lastRpi', 'lastDispatchCode', 'lastDispatchName', 'lastPublicationDate'].map(key => [key, process[key]]));
+  resetListFilters(); click('.process-row'); click('#edit-process-btn');
+  const form = document.getElementById('process-form');
+  fill(form, { notes: 'Anotação após importação', nextAction: 'Conferir documento sintético' }); submit(form);
+  const saved = store.load().processes.find(item => item.id === process.id);
+  for (const [key, value] of Object.entries(publication)) assert.equal(saved[key], value, key);
+  assert.equal(saved.notes, 'Anotação após importação');
+  assert.equal(saved.nextAction, 'Conferir documento sintético');
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-ANTERIOR', publicationDate: '2026-01-01', movements: [{
+    processNumber: process.number, dispatchCode: 'QA-ANTIGO', dispatchName: 'Exame anterior', status: 'Em exame',
+    legalDeadline: '2026-02-01', internalDeadline: '2026-01-20'
+  }] }), 'anterior-apos-edicao.json');
+  imports.importRpiXml(`<revista numero="QA-XML-ANTIGA" data="03/01/2026"><processo numero="${process.number}"><despachos><despacho codigo="QA-XML-ANTIGO" nome="Exigência formal"/></despachos></processo></revista>`, 'anterior-apos-edicao.xml');
+  const current = store.load().processes.find(item => item.id === process.id);
+  assert.equal(current.status, 'Registrado');
+  assert.equal(current.legalDeadline, '2027-01-20');
+  assert.equal(current.internalDeadline, '2027-01-10');
+  for (const [key, value] of Object.entries(publication)) assert.equal(current[key], value, key);
+  assert.ok(store.load().movements.some(item => item.dispatchCode === 'QA-ANTIGO'));
+  assert.ok(store.load().movements.some(item => item.dispatchCode === 'QA-XML-ANTIGO'));
+});
+
 test('publicação antiga não regride status recente e XML sem data é rejeitado', () => {
   const process = store.data.processes[0];
   process.lastPublicationDate = '2026-12-01'; process.status = 'Registrado';
