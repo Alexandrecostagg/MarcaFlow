@@ -7,6 +7,9 @@ if (localSession && process.env.CI) throw new Error('Sessão local não é permi
 if (!localSession) for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'GOOGLE_APPLICATION_CREDENTIALS']) if (!process.env[name]) throw new Error(`Variável obrigatória ausente: ${name}`);
 if (execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()) throw new Error('Faça commit das alterações antes de publicar.');
 if (execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim() !== 'main') throw new Error('Publique somente a main integrada.');
+run('node', ['scripts/security-check.js']);
+run('npm', ['audit', '--audit-level=high']);
+run('npm', ['run', 'test:toolchain']);
 run('npm', ['run', 'check']);
 run('npm', ['run', 'test:rules']);
 run('npm', ['run', 'test:auth']);

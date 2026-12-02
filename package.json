@@ -22,7 +22,8 @@
     "check": "npm run lint && npm test && npm run build",
     "dev:emulators": "firebase emulators:start --only auth,firestore --project demo-marcaflow",
     "dev:homologation": "node scripts/serve.js --emulators",
-    "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\""
+    "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\"",
+    "test:toolchain": "node --test tests/toolchain.mjs"
   },
   "keywords": [
     "marca",

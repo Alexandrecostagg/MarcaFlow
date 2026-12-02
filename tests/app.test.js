@@ -214,6 +214,7 @@ test('nova tentativa global funciona no modo local e impede troca de conta antes
   document.getElementById('client-modal').close();
   assert.equal(document.getElementById('retry-sync').hidden, false);
   assert.equal(document.getElementById('retry-sync').textContent, 'Tentar salvar novamente');
+  assert.equal(document.getElementById('retry-sync').getAttribute('aria-label'), 'Tentar salvar novamente');
   click('#cloud-auth-button');
   assert.match(messages.at(-1), /antes de entrar/);
   const unload = new dom.window.Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload);
