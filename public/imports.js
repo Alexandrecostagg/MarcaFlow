@@ -72,18 +72,38 @@ function standardizeImportedProcess(record, workspace = data) {
     currentClient.discountEligible = discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
     data.clients.push(currentClient);
   }
-  const number = valueOf(record, "number", "numero processo", "processo").replace(/\D/g, "");
-  const existing = number && data.processes.find(item => item.number.replace(/\D/g, "") === number);
+  const rawNumber = valueOf(record, "number", "numero processo", "processo");
+  if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
+  const number = String(rawNumber).replace(/\D/g, "");
+  const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);
+  // Atualizações parciais não apagam dados ausentes ou vazios no arquivo.
+  const optional = (field, fallback, ...aliases) => {
+    const value = valueOf(record, field, ...aliases);
+    return value !== "" && !(typeof value === "string" && !value.trim()) ? value : (existing?.[field] ?? fallback);
+  };
   const process = {
     id: existing?.id || crypto.randomUUID(), brand, clientId: currentClient.id, number,
     classes: Array.isArray(record.classlist) ? record.classlist.join(", ") : classes,
-    flowStage: valueOf(record, "flowstage", "etapa") || "Exame", filingDate: valueOf(record, "filingdate", "data deposito", "data de deposito"),
-    presentation: valueOf(record, "presentation", "apresentacao") || "Nominativa", status: valueOf(record, "status") || "Em exame",
-    owner: valueOf(record, "owner", "responsavel processo") || "", nextAction: valueOf(record, "nextaction", "proxima acao") || "Conferir situação no INPI",
-    legalDeadline: valueOf(record, "legaldeadline", "prazo legal"), internalDeadline: valueOf(record, "internaldeadline", "prazo interno"),
-    lastRpi: valueOf(record, "lastrpi", "ultima rpi"), lastDispatchCode: valueOf(record, "lastdispatchcode", "codigo despacho"), lastDispatchName: valueOf(record, "lastdispatchname", "nome despacho"), lastPublicationDate: valueOf(record, "lastpublicationdate", "data publicacao"),
-    specificationType: valueOf(record, "specificationtype", "tipo especificacao"),
-    nature: valueOf(record, "nature", "natureza"), specification: valueOf(record, "specification", "especificacao", "produtos servicos"), salesChannels: valueOf(record, "saleschannels", "canais venda"), geographicScope: valueOf(record, "geographicscope", "area atuacao"), logoReference: valueOf(record, "logoreference", "logo arquivo"), priorRisk: valueOf(record, "priorrisk", "risco anterioridade") || "Não avaliado", notes: valueOf(record, "notes", "observacoes")
+    flowStage: optional("flowStage", "Exame", "etapa"),
+    filingDate: optional("filingDate", "", "data deposito", "data de deposito"),
+    presentation: optional("presentation", "Nominativa", "apresentacao"),
+    status: optional("status", "Em exame"),
+    owner: optional("owner", "", "responsavel processo"),
+    nextAction: optional("nextAction", "Conferir situação no INPI", "proxima acao"),
+    legalDeadline: optional("legalDeadline", "", "prazo legal"),
+    internalDeadline: optional("internalDeadline", "", "prazo interno"),
+    lastRpi: optional("lastRpi", "", "ultima rpi"),
+    lastDispatchCode: optional("lastDispatchCode", "", "codigo despacho"),
+    lastDispatchName: optional("lastDispatchName", "", "nome despacho"),
+    lastPublicationDate: optional("lastPublicationDate", "", "data publicacao"),
+    specificationType: optional("specificationType", "", "tipo especificacao"),
+    nature: optional("nature", "", "natureza"),
+    specification: optional("specification", "", "especificacao", "produtos servicos"),
+    salesChannels: optional("salesChannels", "", "canais venda"),
+    geographicScope: optional("geographicScope", "", "area atuacao"),
+    logoReference: optional("logoReference", "", "logo arquivo"),
+    priorRisk: optional("priorRisk", "Não avaliado", "risco anterioridade"),
+    notes: optional("notes", "", "observacoes")
   };
   if (existing) Object.assign(existing, process); else data.processes.unshift(process);
 }

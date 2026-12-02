@@ -225,6 +225,46 @@ test('importação de carteira é atômica e reimportar RPI não duplica despach
   imports.importRpiXml(xml, 'RM-DEMO.xml'); assert.equal(store.data.movements.length, count); assert.equal(count, 1);
 });
 
+for (const blankColumns of [false, true]) {
+  test(`reimportar CSV preserva dados opcionais ${blankColumns ? 'vazios' : 'ausentes'} sem duplicar processo`, t => {
+    const previous = structuredClone(store.data);
+    t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+    const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+    const preserved = { status: 'Registrado', flowStage: 'Registro', notes: 'Observação a preservar', legalDeadline: '2027-01-15', internalDeadline: '2027-01-10', lastRpi: 'RPI QA', lastPublicationDate: '2026-12-02', lastDispatchCode: 'QA', lastDispatchName: 'Registro sintético', specification: 'Especificação a preservar', filingDate: '2026-01-05', nextAction: 'Próxima ação a preservar' };
+    Object.assign(process, preserved); store.save();
+    const count = store.data.processes.length;
+    const header = 'numero_processo;marca;titular;classes' + (blankColumns ? ';status;observacoes;prazo_legal;prazo_interno;ultima_rpi;data_publicacao;nome_despacho;etapa' : '');
+    const row = `${process.number};MARCA REVISADA;${owner.name};42` + (blankColumns ? ';;;;;;;;' : '');
+    imports.importPortfolio(header + '\n' + row, 'atualizacao.csv');
+    const saved = store.load().processes.find(item => item.id === process.id);
+    assert.equal(store.data.processes.length, count); assert.equal(saved.brand, 'MARCA REVISADA'); assert.equal(saved.classes, '42');
+    for (const [key, value] of Object.entries(preserved)) assert.equal(saved[key], value, key);
+    assert.deepEqual(store.load().financial, previous.financial);
+  });
+}
+
+test('carteira JSON aceita número de processo numérico e atualiza somente campos preenchidos', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+  Object.assign(process, { status: 'Registrado', notes: 'Antes', legalDeadline: '2027-01-15' }); store.save();
+  const count = store.data.processes.length;
+  imports.importPortfolio(JSON.stringify({ processes: [{ number: Number(process.number), brand: 'JSON REVISADO', client: owner.name, classes: '35', notes: 'Depois', nextAction: 'Conferir atualização' }] }), 'carteira.json');
+  const saved = store.load().processes.find(item => item.id === process.id);
+  assert.equal(store.data.processes.length, count); assert.equal(saved.number, String(Number(process.number)));
+  assert.equal(saved.notes, 'Depois'); assert.equal(saved.nextAction, 'Conferir atualização');
+  assert.equal(saved.status, 'Registrado'); assert.equal(saved.legalDeadline, '2027-01-15');
+});
+
+test('número de processo malformado em JSON rejeita o lote sem aplicar a linha anterior', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const number of [null, {}, [927845610], 927845610.5, -927845610, 1e30]) {
+    const records = [{ number: '999999998', brand: 'LINHA VALIDA', client: 'Cliente sintético', classes: '35' }, { number, brand: 'LINHA INVALIDA', client: 'Cliente sintético', classes: '35' }];
+    assert.throws(() => imports.importPortfolio(JSON.stringify(records), 'lote.json'), /Número de processo inválido/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
 test('editar processo mantém a última publicação e impede regressão por RPI antiga', t => {
   const previous = structuredClone(store.data);
   t.after(() => { store.setData(previous); store.save(); resetListFilters(); });

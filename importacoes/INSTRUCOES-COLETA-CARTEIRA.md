@@ -24,3 +24,9 @@ Não preencha uma linha de processo ainda inexistente no INPI com número fictí
 Antes de protocolar, decidir sobre riscos ou cumprir prazo, confirme a publicação na RPI e as fontes oficiais atuais do INPI. O painel e a planilha são controles operacionais, não parecer jurídico.
 
 O painel usa taxa integral enquanto o enquadramento estiver pendente. Para os grupos com redução de 50%, a confirmação é feita no cadastro/e-INPI; para pessoa física hipossuficiente ou PcD, a estimativa de 100% fica restrita aos serviços de entrada elegíveis e exige conferência no INPI.
+
+## Atualizar uma carteira existente
+
+Quando o número do processo já está cadastrado, a importação atualiza esse mesmo registro. Campos opcionais ausentes ou vazios preservam os valores existentes, incluindo status, prazos, observações e última publicação RPI. Campos preenchidos no arquivo substituem os correspondentes no cadastro. Para apagar um campo, use a edição do processo no painel.
+
+Mantenha o número do processo ao reimportar para permitir essa identificação. Registros sem número são tratados como novos; não é seguro identificá-los somente pelo nome da marca. Faça uma exportação antes de atualizar dados em lote.
