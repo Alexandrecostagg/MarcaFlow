@@ -124,3 +124,20 @@ No navegador, a mesma fixture permitiu navegar pelo teclado e acessar diretament
 ## Próximas decisões
 
 O responsável escolheu manter backup manual local em 01/12/2026; destino externo e recorrência foram adiados. Permanecem a definição de responsável/canal de incidentes e metas de RPO/RTO. Para carteiras acima de 900 KB, planejar migração por entidade com compatibilidade e restauração comprovadas. A integração automática com o INPI depende de uma interface oficial confirmada; o fluxo atual é RPI e consulta assistida.
+
+## Plano de trabalho local — 02/12/2026
+
+A cópia de desenvolvimento fica em `D:\Documents\Projetos\MarcaFlow`. A base verificada é `main`, commit `55a4600`. Trabalhar em branches `codex/…` e manter as etapas revisáveis. A prévia desta sessão usa `http://127.0.0.1:3010`; em novas sessões, iniciar o servidor explicitamente. O trabalho local não representa uma publicação.
+
+| Ordem | Trabalho | Critério de conclusão |
+|---|---|---|
+| 1 | Estabilizar ferramentas e dependências | Instalação limpa, consumidores compatíveis com tar corrigido, extração real de headers, emuladores e auditoria sem alertas altos. Manter os checks obrigatórios. |
+| 2 | Revisar recuperação de salvamento do PR #7 | Validar falha de quota, aviso de dados somente em memória, nova tentativa sem duplicação, exportação, reload após recuperação, concorrência e isolamento entre contas. Completar o ciclo no navegador com dados sintéticos. |
+| 3 | Validar os fluxos de uso | Cadastro/edição/exclusão de clientes, processos e financeiro; paginação e filtros; importação RPI repetida; exportação/restauração completa; teclado e tela móvel. Corrigir falhas com regressões pertinentes. |
+| 4 | Preparar integração | Diff revisado e checks locais/GitHub aprovados, incluindo regras e autenticação. Definir a publicação explicitamente depois da homologação. |
+
+**Situação inicial:** instalação, lint, testes JavaScript, três testes Python, build e verificação estática de segredos/scripts passaram na main em Windows com Node 24.15.0. Os emuladores não foram executados nesta sessão. A auditoria atual reprovou com 18 vulnerabilidades; a análise e o cuidado de compatibilidade estão em CONTRIBUTING.md. Nenhuma dependência foi trocada nesta etapa.
+
+O PR #7 permanece separado da main e bloqueado para integração pela auditoria. A revisão funcional pode avançar localmente enquanto a correção das ferramentas permanece pendente. O PR #1 de passkeys continua sendo uma evolução separada, sem ativação prevista neste plano.
+
+Manter a decisão existente de backup manual local. Usar contas e carteiras sintéticas nas validações; preservar os dados e caches existentes. Integração automática com INPI, mudança de modelo do Firestore e novas funcionalidades entram em um próximo ciclo, após validar a base e definir a prioridade com o responsável.
