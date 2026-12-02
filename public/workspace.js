@@ -268,5 +268,5 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     }
     return drafts.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   }
-  return { data, start, save, retrySave, rollbackMemoryDraft, flush, refresh, close, pendingDrafts, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, get hasUnpersistedChanges() { return Boolean(memoryDraft); }, snapshot: () => structuredClone(memoryDraft ? { ...envelope, payload: memoryDraft.payload, pending: true, memoryOnly: true, savedAt: memoryDraft.savedAt } : envelope) };
+  return { data, start, save, retrySave, rollbackMemoryDraft, flush, refresh, close, pendingDrafts, get sessionVersion() { return generation; }, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, get hasUnpersistedChanges() { return Boolean(memoryDraft); }, snapshot: () => structuredClone(memoryDraft ? { ...envelope, payload: memoryDraft.payload, pending: true, memoryOnly: true, savedAt: memoryDraft.savedAt } : envelope) };
 }

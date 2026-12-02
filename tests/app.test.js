@@ -302,6 +302,60 @@ test('falha ao gravar restauração ou CSV reverte integralmente e não deixa ra
   assert.equal(localStorage.getItem(store.workspaceKey(null)), previousCache);
 });
 
+for (const [inputId, name, text] of [
+  ['rpi-file-input', 'rpi.xml', '<revista numero="QA-LEITURA" data="02/12/2026"></revista>'],
+  ['monitor-report-input', 'rpi.json', JSON.stringify({ rpi: 'QA-LEITURA', publicationDate: '2026-12-02', movements: [] })],
+  ['portfolio-import-input', 'carteira.csv', 'marca;titular;classes\nCARTEIRA ATRASADA;TITULAR SINTETICO;35'],
+  ['backup-restore-input', 'backup.json', JSON.stringify({ clients: [{ id: 'leitura-atrasada', name: 'NÃO APLICAR' }] })]
+]) {
+  test(`leitura de ${name} não atravessa troca de conta, inclusive ao voltar à conta inicial`, async t => {
+    const previousCloud = window.marcaFlowCloud;
+    window.marcaFlowCloud = { loadWorkspace: async () => null, saveWorkspace: async () => 1, watchWorkspace: () => () => {} };
+    const input = document.getElementById(inputId), originalFiles = Object.getOwnPropertyDescriptor(input, 'files');
+    t.after(async () => {
+      if (originalFiles) Object.defineProperty(input, 'files', originalFiles); else delete input.files;
+      await store.workspaceSession.start(); window.marcaFlowCloud = previousCloud;
+    });
+    for (const returnToOriginal of [false, true]) {
+      await store.workspaceSession.start('qa-import-A');
+      let finish;
+      Object.defineProperty(input, 'files', { configurable: true, value: [{ name, text: () => new Promise(resolve => { finish = resolve; }) }] });
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await store.workspaceSession.start('qa-import-B');
+      if (returnToOriginal) await store.workspaceSession.start('qa-import-A');
+      const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(store.workspaceSession.uid));
+      finish(text); await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(store.data, before);
+      assert.equal(localStorage.getItem(store.workspaceKey(store.workspaceSession.uid)), cached);
+      assert.match(messages.at(-1), /conta.*mudou|sessão.*mudou/i);
+    }
+    await store.workspaceSession.start('qa-import-active');
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ name, text: async () => text }] });
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    if (inputId === 'portfolio-import-input') assert.equal(store.data.processes[0].brand, 'CARTEIRA ATRASADA');
+    else if (inputId === 'backup-restore-input') assert.equal(store.data.clients[0].id, 'leitura-atrasada');
+    else assert.equal(store.data.imports[0].fileName, name);
+  });
+}
+
+test('nova seleção de carteira vence a leitura anterior mesmo quando termina primeiro', async t => {
+  const previousCloud = window.marcaFlowCloud, input = document.getElementById('portfolio-import-input');
+  window.marcaFlowCloud = { loadWorkspace: async () => null, saveWorkspace: async () => 1, watchWorkspace: () => () => {} };
+  t.after(async () => { delete input.files; await store.workspaceSession.start(); window.marcaFlowCloud = previousCloud; });
+  await store.workspaceSession.start('qa-import-selection');
+  let finish;
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'primeira.csv', text: () => new Promise(resolve => { finish = resolve; }) }] });
+  input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'segunda.csv', text: async () => 'marca;titular;classes\nSEGUNDA SELECAO;TITULAR;35' }] });
+  input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  finish('marca;titular;classes\nPRIMEIRA SELECAO;TITULAR;35');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(store.data.processes.map(item => item.brand), ['SEGUNDA SELECAO']);
+  assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+});
+
 test('trocar de conta e sair limpa a memória e os formulários', async () => {
   const remote = new Map();
   window.marcaFlowCloud = { loadWorkspace: async uid => remote.get(uid) || null, saveWorkspace: async (uid, payload, revision) => { remote.set(uid, { payload: structuredClone(payload), revision: revision + 1 }); return revision + 1; }, watchWorkspace: () => () => {} };
