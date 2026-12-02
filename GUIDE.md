@@ -123,4 +123,6 @@ No navegador, a mesma fixture permitiu navegar pelo teclado e acessar diretament
 
 ## Próximas decisões
 
+A cadeia de ferramentas Firebase usa o parser oficial `tar@8.0.5` por uma ponte local de extração, descrita em `tools/tar-compat/README.md`. Ela mantém o stream Node exigido pelo node-gyp enquanto delega as validações ao parser corrigido. `npm ci` usa a configuração versionada `install-links=true`; não substitua o override por tar 7. A auditoria de 02/12/2026 passou no limiar obrigatório, com zero vulnerabilidades altas/críticas e 14 moderadas nas ferramentas de desenvolvimento. Atualizações exigem repetir os testes de compatibilidade e os emuladores.
+
 O responsável escolheu manter backup manual local em 01/12/2026; destino externo e recorrência foram adiados. Permanecem a definição de responsável/canal de incidentes e metas de RPO/RTO. Para carteiras acima de 900 KB, planejar migração por entidade com compatibilidade e restauração comprovadas. A integração automática com o INPI depende de uma interface oficial confirmada; o fluxo atual é RPI e consulta assistida.
