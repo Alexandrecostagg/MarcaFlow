@@ -153,3 +153,10 @@ O teste adicional com SDK Auth/Firestore real contra `demo-marcaflow` confirmou 
 Validação desta revisão: lint; 23 verificações do runner legado; 67 testes Node; build; seis testes de regras Firestore; seis testes de autenticação/homologação; três testes Python; verificação estática de segredos/scripts; `git diff --check`. A inspeção no navegador usou modo local, seleção explícita de emuladores e somente dados sintéticos. O cenário autenticado foi validado pelo SDK nos testes automatizados, sem alegar inspeção visual autenticada.
 
 A auditoria de dependências continua reprovada conforme o diagnóstico acima. Esta revisão não integra o PR nem publica a aplicação; a validação funcional não elimina esse bloqueio.
+
+
+### Estabilização das ferramentas validada localmente
+
+Na branch codex/estabilizacao-toolchain, tar 8.0.5 e a adaptação upstream do node-gyp fixada por SHA passaram em instalação limpa (837 pacotes), cinco testes de ferramentas, lint, 23 verificações legadas, 67 testes Node, seis testes Firestore, seis Auth/homologação, três Python, build e verificação estática. A auditoria passou no limiar alto: zero alertas altos/críticos e 14 moderados remanescentes. Os emuladores usaram somente demo-marcaflow e foram encerrados pelo CLI.
+
+O commit upstream ainda não estava integrado nem lançado; a condição temporária e sua retirada estão em CONTRIBUTING.md. Resultados em Windows/Node 24.15.0: Linux/Node 22 e 24 ainda precisam executar esta revisão na CI. A main e o PR remoto não foram alterados; não houve publicação.

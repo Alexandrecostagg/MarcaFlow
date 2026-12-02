@@ -32,6 +32,7 @@ Requer Node.js **22.22.2+**, npm, Python 3.9+ e Java 21 para o emulador.
 ```sh
 npm ci
 npm run dev
+npm run test:toolchain
 npm run check
 npm run test:rules
 npm run test:auth

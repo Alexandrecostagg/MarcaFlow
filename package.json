@@ -22,7 +22,8 @@
     "check": "npm run lint && npm test && npm run build",
     "dev:emulators": "firebase emulators:start --only auth,firestore --project demo-marcaflow",
     "dev:homologation": "node scripts/serve.js --emulators",
-    "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\""
+    "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\"",
+    "test:toolchain": "node --test tests/toolchain.mjs"
   },
   "keywords": [
     "marca",
@@ -48,7 +49,8 @@
   },
   "overrides": {
     "@grpc/grpc-js": "1.14.7",
-    "tar": "7.5.21",
-    "ws": "8.23.1"
+    "tar": "8.0.5",
+    "ws": "8.23.1",
+    "node-gyp": "https://codeload.github.com/nodejs/node-gyp/tar.gz/2fa51a3c4de3353195ff9f3bf37965365314110b"
   }
 }
