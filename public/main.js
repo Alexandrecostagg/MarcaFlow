@@ -124,6 +124,7 @@ function updateCloudUi() {
   const retryButton = document.getElementById("retry-sync");
   retryButton.hidden = (!cloudUser && status !== "unsaved") || ["loading", "saving"].includes(status);
   retryButton.textContent = status === "unsaved" ? "Tentar salvar novamente" : "Tentar sincronizar";
+  retryButton.setAttribute("aria-label", retryButton.textContent);
   document.getElementById("legacy-data-notice").hidden = !localStorage.getItem("marcaflow-v1");
   const drafts = workspaceSession.pendingDrafts();
   document.getElementById("pending-drafts-notice").hidden = drafts.length === 0;

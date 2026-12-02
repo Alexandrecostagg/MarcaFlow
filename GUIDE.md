@@ -141,3 +141,15 @@ A cópia de desenvolvimento fica em `D:\Documents\Projetos\MarcaFlow`. A base ve
 O PR #7 permanece separado da main e bloqueado para integração pela auditoria. A revisão funcional pode avançar localmente enquanto a correção das ferramentas permanece pendente. O PR #1 de passkeys continua sendo uma evolução separada, sem ativação prevista neste plano.
 
 Manter a decisão existente de backup manual local. Usar contas e carteiras sintéticas nas validações; preservar os dados e caches existentes. Integração automática com INPI, mudança de modelo do Firestore e novas funcionalidades entram em um próximo ciclo, após validar a base e definir a prioridade com o responsável.
+
+### Resultado da revisão local do PR #7
+
+Em 02/12/2026, a branch `codex/revisao-storage` foi criada a partir de `origin/codex/local-storage-recovery` (`1f310e2`), preservando o plano e o diagnóstico de dependências em commits locais. A revisão confirmou o ciclo no navegador: bloquear a gravação, tentar cadastrar um cliente sintético, manter os campos do formulário, fechar o modal, liberar armazenamento, tentar salvar novamente e recarregar. O cadastro permaneceu único e recuperável. Uma segunda rodada confirmou a recuperação de uma edição existente.
+
+Foi corrigido o nome acessível do botão de recuperação: em estado “Não salvo”, leitores de tela agora recebem “Tentar salvar novamente”, acompanhando o texto visível. O teste existente reproduziu a falha antes da correção e passou depois. O cache do service worker foi atualizado para v12.
+
+O teste adicional com SDK Auth/Firestore real contra `demo-marcaflow` confirmou que a falha de quota mantém o rascunho exportável sem enviar a tentativa, a recuperação avança exatamente uma revisão, outra sessão autenticada lê um único cadastro e a reabertura com o cache recuperado mantém os mesmos dados.
+
+Validação desta revisão: lint; 23 verificações do runner legado; 67 testes Node; build; seis testes de regras Firestore; seis testes de autenticação/homologação; três testes Python; verificação estática de segredos/scripts; `git diff --check`. A inspeção no navegador usou modo local, seleção explícita de emuladores e somente dados sintéticos. O cenário autenticado foi validado pelo SDK nos testes automatizados, sem alegar inspeção visual autenticada.
+
+A auditoria de dependências continua reprovada conforme o diagnóstico acima. Esta revisão não integra o PR nem publica a aplicação; a validação funcional não elimina esse bloqueio.
