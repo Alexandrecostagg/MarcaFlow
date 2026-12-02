@@ -79,6 +79,53 @@ test('lançamentos financeiros têm criação, edição, exclusão e backup comp
   assert.equal(store.load().financial.honorarios[0].value, 120);
 });
 
+for (const [kind, button] of [['honorarios', '#add-honorario'], ['grus', '#add-gru']]) {
+  test(`trocar o processo de ${kind} atualiza também o cliente do lançamento`, t => {
+    const previous = structuredClone(store.data);
+    t.after(() => { store.setData(previous); store.save(); window.render(); });
+    store.setData({ ...previous, clients: [{ id: 'finance-c1', name: 'Cliente um' }, { id: 'finance-c2', name: 'Cliente dois' }], processes: [
+      { id: 'finance-p1', clientId: 'finance-c1', brand: 'Processo um' }, { id: 'finance-p2', clientId: 'finance-c2', brand: 'Processo dois' }
+    ], financial: { honorarios: [], faturas: [], grus: [], expenses: [] } });
+    click('[data-view="financial"]'); click(button);
+    let form = document.getElementById('financial-entry-form');
+    fill(form, { description: 'Lançamento sintético', value: '25.30', date: '2026-12-02', processId: 'finance-p1' }); submit(form);
+    const entry = store.data.financial[kind][0]; assert.equal(entry.clientId, 'finance-c1');
+    click(`[data-financial-edit="${kind}:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+    fill(form, { description: 'Lançamento transferido', processId: 'finance-p2' }); submit(form);
+    const saved = store.load().financial[kind][0];
+    assert.equal(saved.processId, 'finance-p2'); assert.equal(saved.clientId, 'finance-c2');
+    click(`[data-financial-edit="${kind}:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+    const release = blockWorkspaceStorage(t);
+    fill(form, { processId: 'finance-p1' }); submit(form);
+    assert.equal(store.workspaceSession.status, 'unsaved');
+    const cached = JSON.parse(localStorage.getItem(store.workspaceKey(null))).payload.financial[kind][0];
+    assert.equal(cached.clientId, 'finance-c2');
+    release(); submit(form);
+    assert.equal(store.load().financial[kind].length, 1);
+    assert.equal(store.load().financial[kind][0].id, entry.id);
+    assert.equal(store.load().financial[kind][0].processId, 'finance-p1');
+    assert.equal(store.load().financial[kind][0].clientId, 'finance-c1');
+    assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+  });
+}
+
+test('fatura vencida participa do saldo a receber e mantém o status ao editar', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const financial = { honorarios: [], faturas: [
+    { id: 'overdue-invoice', clientId: previous.clients[0].id, items: [{ description: 'Fatura vencida sintética', value: 75 }], total: 75, status: 'overdue', dueDate: '2026-01-01' },
+    { id: 'cancelled-invoice', clientId: previous.clients[0].id, items: [{ description: 'Cancelada', value: 200 }], total: 200, status: 'cancelled' }
+  ], grus: [], expenses: [] };
+  store.setData({ ...previous, financial });
+  assert.equal(window.calculateFinancialTotals().honorariosPending, 75);
+  click('[data-view="financial"]'); click('[data-financial-edit="faturas:overdue-invoice"]');
+  const form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.status.value, 'overdue');
+  fill(form, { description: 'Descrição revisada' }); submit(form);
+  assert.equal(store.load().financial.faturas[0].status, 'overdue');
+  assert.equal(window.calculateFinancialTotals().honorariosPending, 75);
+});
+
 test('importação de carteira é atômica e reimportar RPI não duplica despachos', async () => {
   const before = JSON.stringify(store.data);
   assert.throws(() => imports.importPortfolio('marca;titular;classes\nPRIMEIRA;Cliente;35\nINVALIDA;;', 'teste.csv'));

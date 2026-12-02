@@ -116,10 +116,10 @@ function calculateFinancialTotals() {
     .reduce((sum, e) => sum + e.value, 0);
   
   const receivable = financialData().honorarios
-    .filter(h => h.status === "pending")
+    .filter(h => ["pending", "overdue"].includes(h.status))
     .reduce((sum, h) => sum + h.value, 0) +
     financialData().faturas
-    .filter(f => f.status === "pending")
+    .filter(f => ["pending", "overdue"].includes(f.status))
     .reduce((sum, f) => sum + f.total, 0);
   
   return {
@@ -212,7 +212,7 @@ function showFinancialForm(kind, id) {
   }
   const options = needsProcess ? data.processes.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.brand)}</option>`) : data.clients.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`);
   const formArea = document.getElementById("financial-forms");
-  formArea.innerHTML = `<form id="financial-entry-form" class="panel dialog-form"><h3>${current ? "Editar" : "Novo"} ${entryKinds[kind].toLowerCase()}</h3><div class="form-grid">${needsProcess || needsClient ? `<label>${needsProcess ? "Processo" : "Cliente"}<select required name="${needsProcess ? "processId" : "clientId"}">${options.join("")}</select></label>` : ""}<label>Descrição<input required name="description" maxlength="300"></label><label>Valor (R$)<input required name="value" type="number" min="0.01" max="999999999" step="0.01"></label><label>Data<input required name="date" type="date"></label>${["honorarios", "faturas"].includes(kind) ? '<label>Status<select name="status"><option value="pending">Pendente</option><option value="paid">Pago</option><option value="cancelled">Cancelado</option></select></label>' : ""}${kind === "grus" ? '<label>Código da guia<input name="code" maxlength="40"></label><label>Referência do comprovante<input name="receipt" maxlength="300"></label>' : ""}</div><div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-financial">Cancelar</button><button type="submit" class="primary-button">Salvar lançamento</button></div></form>`;
+  formArea.innerHTML = `<form id="financial-entry-form" class="panel dialog-form"><h3>${current ? "Editar" : "Novo"} ${entryKinds[kind].toLowerCase()}</h3><div class="form-grid">${needsProcess || needsClient ? `<label>${needsProcess ? "Processo" : "Cliente"}<select required name="${needsProcess ? "processId" : "clientId"}">${options.join("")}</select></label>` : ""}<label>Descrição<input required name="description" maxlength="300"></label><label>Valor (R$)<input required name="value" type="number" min="0.01" max="999999999" step="0.01"></label><label>Data<input required name="date" type="date"></label>${["honorarios", "faturas"].includes(kind) ? '<label>Status<select name="status"><option value="pending">Pendente</option><option value="paid">Pago</option><option value="overdue">Vencido</option><option value="cancelled">Cancelado</option></select></label>' : ""}${kind === "grus" ? '<label>Código da guia<input name="code" maxlength="40"></label><label>Referência do comprovante<input name="receipt" maxlength="300"></label>' : ""}</div><div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-financial">Cancelar</button><button type="submit" class="primary-button">Salvar lançamento</button></div></form>`;
   const form = document.getElementById("financial-entry-form");
   const values = { description: current?.description || current?.items?.[0]?.description || "", value: current?.total ?? current?.value ?? "", date: current?.dueDate || current?.paymentDate || current?.date || new Date().toISOString().slice(0, 10), status: "pending", ...current };
   for (const [name, value] of Object.entries(values)) if (form.elements[name]) form.elements[name].value = value;
@@ -223,6 +223,11 @@ function showFinancialForm(kind, id) {
     const value = Number(fields.value);
     if (!Number.isFinite(value) || value <= 0) return;
     const details = { ...fields, value, dueDate: fields.date, paymentDate: fields.date };
+    if (needsProcess) {
+      const process = data.processes.find(item => item.id === fields.processId);
+      if (!process) { alert("Selecione um processo válido para este lançamento."); return; }
+      details.clientId = process.clientId || "";
+    }
     if (current) {
       Object.assign(current, details);
       if (kind === "faturas") { current.total = value; current.items = [{ description: fields.description, value }]; }
