@@ -10,7 +10,7 @@ import {
 } from "./business.js?v=2026.12.01";
 import { metric, processRows, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources, paginationControls } from "./views.js?v=2026.12.01";
 import { LIST_PAGE_SIZE, paginate, selectProcesses, selectClients, processCountsByClient } from "./portfolio-list.js?v=2026.12.01";
-import { escapeHtml, openModal, closeModal, sanitizeAgentInput, downloadJson } from "./utils.js?v=2026.12.01";
+import { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeAgentInput, downloadJson } from "./utils.js?v=2026.12.01";
 import {
   answerQuestion, agentIntro, renderAgentAnswer,
   agentProcessPayload, answerQuestionWithBackend,
@@ -100,27 +100,30 @@ function updateCloudUi() {
   const dot = document.querySelector(".cloud-dot");
   if (!label || !dot) return;
   const status = workspaceSession.status;
-  const labels = { local: "Modo local", loading: "Carregando conta…", pending: "Alterações pendentes", saving: "Salvando…", synced: "Sincronizado", offline: "Sem sincronização", conflict: "Conflito de versões", error: "Verificar sincronização" };
+  const labels = { local: "Modo local", loading: "Carregando conta…", pending: "Alterações pendentes", saving: "Salvando…", synced: "Sincronizado", offline: "Sem sincronização", conflict: "Conflito de versões", error: "Verificar sincronização", unsaved: "Não salvo" };
   label.textContent = labels[status] || "Modo local";
   dot.classList.toggle("online", status === "synced");
   document.getElementById("cloud-auth-button").setAttribute("aria-label", cloudUser ? "Sair da conta" : "Entrar para sincronizar dados");
-  const locked = ["loading", "conflict", "error"].includes(status);
+  const locked = ["loading", "conflict", "error", "unsaved"].includes(status);
   document.getElementById("app-view").inert = locked;
   document.getElementById("open-process-modal").disabled = locked;
   document.getElementById("restore-data").disabled = locked;
   const notice = document.getElementById("sync-notice");
-  notice.hidden = !["loading", "pending", "saving", "offline", "conflict", "error"].includes(status);
+  notice.hidden = !["loading", "pending", "saving", "offline", "conflict", "error", "unsaved"].includes(status);
   const messages = {
     loading: "Carregando os dados desta conta. Aguarde para editar.",
     pending: "Alterações salvas neste navegador, aguardando confirmação da nuvem.",
     saving: "Enviando alterações para a nuvem…",
     offline: "A sincronização está indisponível. As alterações locais serão reenviadas quando a conexão voltar.",
     conflict: "Outra sessão alterou esta carteira. Exporte suas alterações antes de carregar a versão da nuvem.",
-    error: "Não foi possível salvar com segurança. Exporte os dados e verifique o acesso ou o espaço do navegador."
+    error: "Não foi possível salvar com segurança. Exporte os dados e verifique o acesso ou o espaço do navegador.",
+    unsaved: "As últimas alterações estão apenas na memória desta página. Exporte os dados antes de fechar, recarregar ou sair. Libere espaço e tente salvar novamente."
   };
   document.getElementById("sync-message").textContent = messages[status] || "";
   document.getElementById("use-cloud-version").hidden = status !== "conflict";
-  document.getElementById("retry-sync").hidden = !cloudUser || ["loading", "saving"].includes(status);
+  const retryButton = document.getElementById("retry-sync");
+  retryButton.hidden = (!cloudUser && status !== "unsaved") || ["loading", "saving"].includes(status);
+  retryButton.textContent = status === "unsaved" ? "Tentar salvar novamente" : "Tentar sincronizar";
   document.getElementById("legacy-data-notice").hidden = !localStorage.getItem("marcaflow-v1");
   const drafts = workspaceSession.pendingDrafts();
   document.getElementById("pending-drafts-notice").hidden = drafts.length === 0;
@@ -445,9 +448,9 @@ function handleDiagnosis(event) {
     values.coHoldersEligible = holder.coHoldersEligible || "Não se aplica";
   }
   const suggestions = recommendedClasses(values);
-  const record = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...values, suggestions };
-  data.diagnoses.unshift(record);
+  const record = stageFormRecord(event.currentTarget, data.diagnoses, { ...values, suggestions });
   save();
+  delete event.currentTarget.dataset.stagedId;
   document.getElementById("diagnosis-result").innerHTML = diagnosisResult(record);
   document.querySelector("[data-use-diagnosis]")?.addEventListener("click", () => startProcessFromDiagnosis(record.id));
   document.querySelector("[data-diagnosis-ai]")?.addEventListener("click", () => requestDiagnosisInsight(record.id));
@@ -468,10 +471,10 @@ function handleAvailability(event) {
   const values = Object.fromEntries(new FormData(event.currentTarget));
   const target = { brand: values.brand, classes: parseClasses(values.classes) };
   const candidates = parseAvailabilityCandidates(values.candidates).map((item) => ({ ...item, risk: availabilityRisk(target, item) }));
-  const record = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...target, candidates };
-  data.availabilityChecks.unshift(record);
+  const record = stageFormRecord(event.currentTarget, data.availabilityChecks, { ...target, candidates });
   availabilityPrefill = null;
   save();
+  delete event.currentTarget.dataset.stagedId;
   document.getElementById("availability-result").innerHTML = availabilityResult(record);
   document.querySelector("[data-availability-ai]")?.addEventListener("click", () => requestAvailabilityInsight(record.id));
 }
@@ -522,6 +525,7 @@ function showProcessForm(prefill = {}, editingId = null) {
     if (form.elements[key]) form.elements[key].value = value || "";
   });
   editingProcessId = editingId || (prefill.id || null);
+  form.dataset.newRecord = String(!editingProcessId);
   document.getElementById("process-modal-title").textContent = editingProcessId ? "Editar processo" : "Novo processo";
   openModal("process-modal");
 }
@@ -563,14 +567,14 @@ function showDetails(id) {
   });
 
   // Excluir processo
-  document.getElementById("delete-process-btn").addEventListener("click", () => {
+  document.getElementById("delete-process-btn").addEventListener("click", guardWorkspaceAction(() => {
     if (!confirm(`Excluir o processo "${item.brand}"? O registro será removido junto com os documentos vinculados.`)) return;
     data.processes = data.processes.filter(p => p.id !== item.id);
     data.documents = data.documents.filter(d => d.processId !== item.id);
     save();
     closeModal("detail-modal");
     if (["processes", "funnel", "dashboard", "deadlines"].includes(view)) render();
-  });
+  }));
   
   // Handler para botão de GRU
   const gruButton = document.getElementById("open-gru-modal");
@@ -676,12 +680,12 @@ function bindViewEvents() {
   document.getElementById("add-document")?.addEventListener("click", () => showDocumentForm());
   document.querySelectorAll("[data-client-edit]").forEach(btn => btn.addEventListener("click", () => showClientForm(data.clients.find(c => c.id === btn.dataset.clientEdit))));
   document.querySelectorAll("[data-doc-edit]").forEach(btn => btn.addEventListener("click", () => showDocumentForm(data.documents.find(d => d.id === btn.dataset.docEdit))));
-  document.querySelectorAll("[data-doc-remove]").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll("[data-doc-remove]").forEach(btn => btn.addEventListener("click", guardWorkspaceAction(() => {
     if (!confirm("Remover este documento?")) return;
     data.documents = data.documents.filter(d => d.id !== btn.dataset.docRemove);
     save();
     render();
-  }));
+  })));
   document.getElementById("status-filter")?.addEventListener("change", applyProcessFilters);
   document.getElementById("stage-filter")?.addEventListener("change", applyProcessFilters);
   document.getElementById("class-filter")?.addEventListener("change", applyProcessFilters);
@@ -692,9 +696,9 @@ function bindViewEvents() {
   document.getElementById("export-tracked-portfolio")?.addEventListener("click", exportTrackedPortfolio);
   document.getElementById("export-tracked-portfolio-side")?.addEventListener("click", exportTrackedPortfolio);
   document.getElementById("import-portfolio")?.addEventListener("click", selectPortfolioImport);
-  document.getElementById("diagnosis-form")?.addEventListener("submit", handleDiagnosis);
+  document.getElementById("diagnosis-form")?.addEventListener("submit", guardWorkspaceAction(handleDiagnosis));
   document.querySelector("#diagnosis-form [name='clientId']")?.addEventListener("change", syncDiagnosisDiscountFromClient);
-  document.getElementById("availability-form")?.addEventListener("submit", handleAvailability);
+  document.getElementById("availability-form")?.addEventListener("submit", guardWorkspaceAction(handleAvailability));
   document.querySelectorAll("[data-use-diagnosis]").forEach((button) => button.addEventListener("click", () => startProcessFromDiagnosis(button.dataset.useDiagnosis)));
   document.querySelectorAll("[data-diagnosis-ai]").forEach((button) => button.addEventListener("click", () => requestDiagnosisInsight(button.dataset.diagnosisAi)));
   document.querySelectorAll("[data-availability-ai]").forEach((button) => button.addEventListener("click", () => requestAvailabilityInsight(button.dataset.availabilityAi)));
@@ -723,8 +727,15 @@ document.getElementById("notification-button").addEventListener("click", () => {
 document.getElementById("cloud-auth-button").addEventListener("click", async () => {
   if (cloudUser && window.marcaFlowCloud) {
     await workspaceSession.flush();
-    if (workspaceSession.snapshot()?.pending && !confirm("Há alterações salvas apenas neste navegador. Elas continuarão disponíveis nesta conta neste dispositivo. Sair agora?")) return;
+    const message = workspaceSession.hasUnpersistedChanges
+      ? "As últimas alterações estão somente na memória e serão perdidas ao sair. Exporte os dados antes de continuar. Sair mesmo assim?"
+      : "Há alterações salvas apenas neste navegador. Elas continuarão disponíveis nesta conta neste dispositivo. Sair agora?";
+    if (workspaceSession.snapshot()?.pending && !confirm(message)) return;
     await window.marcaFlowCloud.logout();
+    return;
+  }
+  if (workspaceSession.hasUnpersistedChanges) {
+    alert("Salve novamente ou exporte as alterações em memória antes de entrar em uma conta.");
     return;
   }
   openModal("login-modal");
@@ -757,7 +768,14 @@ window.addEventListener("beforeunload", event => {
   if (workspaceSession.snapshot()?.pending) { event.preventDefault(); event.returnValue = ""; }
 });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void workspaceSession.refresh(); });
-document.getElementById("retry-sync").addEventListener("click", async () => { await workspaceSession.refresh(); await workspaceSession.flush(); });
+document.getElementById("retry-sync").addEventListener("click", guardWorkspaceAction(async () => {
+  if (workspaceSession.hasUnpersistedChanges) {
+    try { workspaceSession.retrySave(); }
+    catch (error) { window.dispatchEvent(new CustomEvent("marcaflow:storage-error", { detail: { error } })); throw error; }
+  }
+  await workspaceSession.refresh(); await workspaceSession.flush();
+  render();
+}));
 document.getElementById("use-cloud-version").addEventListener("click", async () => {
   if (!confirm("Um backup das suas alterações será baixado. Depois, a carteira será substituída pela versão da nuvem. Continuar?")) return;
   downloadJson(data, `marcaflow-alteracoes-locais-${iso()}.json`);
@@ -810,7 +828,7 @@ document.getElementById("backup-restore-input").addEventListener("change", async
   }
   event.target.value = "";
 });
-document.getElementById("process-form").addEventListener("submit", event => {
+document.getElementById("process-form").addEventListener("submit", guardWorkspaceAction(event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   values.flowStage ||= flowStageByStatus[values.status] || "Busca prévia";
@@ -824,11 +842,13 @@ document.getElementById("process-form").addEventListener("submit", event => {
       event.currentTarget.reset();
       closeModal("process-modal");
       editingProcessId = null;
+      if (event.currentTarget.dataset.newRecord === "true") view = "processes";
       if (view === "processes" || view === "funnel" || view === "dashboard") render();
       return;
     }
   }
-  data.processes.unshift({ id: crypto.randomUUID(), ...values });
+  editingProcessId = crypto.randomUUID();
+  data.processes.unshift({ id: editingProcessId, ...values });
   listPages.clients = listPages.processes = 1;
   Object.assign(processFilters, { status: "", stage: "", className: "" });
   query = "";
@@ -839,8 +859,8 @@ document.getElementById("process-form").addEventListener("submit", event => {
   editingProcessId = null;
   view = "processes";
   render();
-});
-document.getElementById("client-form").addEventListener("submit", event => {
+}));
+document.getElementById("client-form").addEventListener("submit", guardWorkspaceAction(event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   if (values.discountCategory === "a_confirmar") values.discountCategory = suggestedDiscountCategory(values.profile);
@@ -858,7 +878,8 @@ document.getElementById("client-form").addEventListener("submit", event => {
       return;
     }
   }
-  data.clients.push({ id: crypto.randomUUID(), ...values });
+  editingClientId = crypto.randomUUID();
+  data.clients.push({ id: editingClientId, ...values });
   query = "";
   document.getElementById("global-search").value = "";
   listPages.processes = 1;
@@ -869,7 +890,7 @@ document.getElementById("client-form").addEventListener("submit", event => {
   editingClientId = null;
   view = "clients";
   render();
-});
+}));
 
 function showClientForm(clientData) {
   editingClientId = clientData ? clientData.id : null;
@@ -885,7 +906,7 @@ function showClientForm(clientData) {
   openModal("client-modal");
 }
 
-document.getElementById("delete-client-btn").addEventListener("click", () => {
+document.getElementById("delete-client-btn").addEventListener("click", guardWorkspaceAction(() => {
   if (!editingClientId) return;
   const clientData = data.clients.find(c => c.id === editingClientId);
   if (!clientData) return;
@@ -897,9 +918,9 @@ document.getElementById("delete-client-btn").addEventListener("click", () => {
   editingClientId = null;
   view = "clients";
   render();
-});
+}));
 
-document.getElementById("document-form").addEventListener("submit", event => {
+document.getElementById("document-form").addEventListener("submit", guardWorkspaceAction(event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   values.date ||= new Date().toISOString().slice(0, 10);
@@ -915,14 +936,15 @@ document.getElementById("document-form").addEventListener("submit", event => {
       return;
     }
   }
-  data.documents.push({ id: crypto.randomUUID(), ...values });
+  editingDocumentId = crypto.randomUUID();
+  data.documents.push({ id: editingDocumentId, ...values });
   save();
   event.currentTarget.reset();
   closeModal("document-modal");
   editingDocumentId = null;
   view = "documents";
   render();
-});
+}));
 
 ensureCollections();
 render();

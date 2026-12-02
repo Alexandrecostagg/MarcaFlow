@@ -149,7 +149,16 @@ async function generateClientLink(clientId) {
   owner.portalIds ||= [];
   owner.portalIds.push(id);
   try { save(); }
-  catch (error) { await window.marcaFlowCloud.revokeClientPortal(id); throw error; }
+  catch (error) {
+    owner.portalIds = owner.portalIds.filter(portal => portal !== id);
+    // A tentativa recuperável não deve conter o portal que será revogado.
+    if (error.code === "workspace/storage-error") {
+      try { workspaceSession.save(data); }
+      catch (retryError) { if (retryError.code !== "workspace/storage-error") throw retryError; }
+    }
+    await window.marcaFlowCloud.revokeClientPortal(id);
+    throw error;
+  }
   const baseUrl = window.location.origin;
   return `${baseUrl}/client-dashboard.html${window.marcaFlowCloud.emulator ? "?emulator=1" : ""}#token=${token}`;
 }

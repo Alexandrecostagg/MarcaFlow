@@ -7,6 +7,8 @@ const dom = new JSDOM(await fs.readFile('public/index.html', 'utf8'), { url: 'ht
 for (const key of ['window', 'document', 'localStorage', 'MutationObserver', 'CustomEvent', 'FormData', 'DOMParser', 'getComputedStyle']) globalThis[key] = dom.window[key];
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
 const messages = [];
+const browserErrors = [];
+dom.virtualConsole.on('jsdomError', error => browserErrors.push(error));
 globalThis.alert = message => messages.push(message);
 globalThis.confirm = () => true;
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -17,6 +19,7 @@ const { default: Backup } = await import('../public/backup.js?v=2026.12.01');
 const imports = await import('../public/imports.js?v=2026.12.01');
 const { calculateGRUForRegistration } = await import('../public/gru.js?v=2026.12.01');
 const { buildPortalPayload, createPortalToken, portalId } = await import('../public/portal.js?v=2026.12.01');
+const { generateClientLink } = await import('../public/client-dashboard.js?v=2026.12.01');
 const click = selector => document.querySelector(selector).click();
 const submit = form => form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
 function fill(form, values) { for (const [name, value] of Object.entries(values)) form.elements[name].value = value; }
@@ -33,6 +36,16 @@ function usePortfolio(t, sizes) {
   const previous = structuredClone(store.data);
   store.setData(portfolioFixture(sizes)); resetListFilters();
   t.after(() => { store.setData(previous); resetListFilters(); });
+}
+function blockWorkspaceStorage(t) {
+  const prototype = dom.window.Storage.prototype, original = prototype.setItem;
+  let blocked = true;
+  prototype.setItem = function (key, value) {
+    if (blocked && key.startsWith('marcaflow-v2:') && !key.includes(':backup:')) throw new dom.window.DOMException('Synthetic quota', 'QuotaExceededError');
+    return original.call(this, key, value);
+  };
+  t.after(() => { prototype.setItem = original; });
+  return () => { blocked = false; };
 }
 test.after(() => { clearInterval(Backup.timer); store.workspaceSession.close(); dom.window.close(); });
 
@@ -172,6 +185,90 @@ test('clientes paginados mostram a contagem completa e exclusão ajusta a últim
   assert.match(document.querySelector('.client-card').textContent, /NOVO CLIENTE VISIVEL/);
   assert.equal(document.getElementById('global-search').value, '');
   assert.equal(document.getElementById('clients-page-select').value, '2');
+});
+
+test('quota mantém formulário e exportação; reenviar cliente não duplica cadastro nem gera erro solto', t => {
+  click('[data-view="clients"]'); click('#page-new-client');
+  const form = document.getElementById('client-form'), count = store.data.clients.length, errors = browserErrors.length;
+  const release = blockWorkspaceStorage(t);
+  fill(form, { name: 'CLIENTE QUOTA', document: 'TESTE', discountCategory: 'nao_elegivel' }); submit(form);
+  assert.equal(document.getElementById('client-modal').open, true);
+  assert.equal(form.elements.name.value, 'CLIENTE QUOTA');
+  assert.equal(document.getElementById('cloud-auth-label').textContent, 'Não salvo');
+  assert.equal(store.workspaceSession.snapshot().memoryOnly, true);
+  assert.equal(store.workspaceSession.snapshot().pending, true);
+  assert.equal(Backup.snapshot().clients.at(-1).name, 'CLIENTE QUOTA');
+  assert.equal(browserErrors.length, errors);
+  release(); fill(form, { name: 'CLIENTE RECUPERADO' }); submit(form);
+  assert.equal(store.data.clients.length, count + 1);
+  assert.equal(store.load().clients.at(-1).name, 'CLIENTE RECUPERADO');
+  assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+  assert.equal(document.getElementById('client-modal').open, false);
+});
+
+test('nova tentativa global funciona no modo local e impede troca de conta antes da recuperação', async t => {
+  click('[data-view="clients"]'); click('#page-new-client');
+  const form = document.getElementById('client-form'), count = store.data.clients.length;
+  const release = blockWorkspaceStorage(t);
+  fill(form, { name: 'RECUPERAÇÃO LOCAL', discountCategory: 'nao_elegivel' }); submit(form);
+  document.getElementById('client-modal').close();
+  assert.equal(document.getElementById('retry-sync').hidden, false);
+  assert.equal(document.getElementById('retry-sync').textContent, 'Tentar salvar novamente');
+  click('#cloud-auth-button');
+  assert.match(messages.at(-1), /antes de entrar/);
+  const unload = new dom.window.Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload);
+  assert.equal(unload.defaultPrevented, true);
+  release(); click('#retry-sync'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.workspaceSession.status, 'local');
+  assert.equal(store.workspaceSession.snapshot().pending, false);
+  assert.equal(store.load().clients.length, count + 1);
+  assert.equal(store.load().clients.at(-1).name, 'RECUPERAÇÃO LOCAL');
+});
+
+test('nova tentativa do financeiro preserva campos e grava um único lançamento', t => {
+  click('[data-view="financial"]'); click('#add-expense');
+  const form = document.getElementById('financial-entry-form'), count = store.data.financial.expenses.length, errors = browserErrors.length;
+  const release = blockWorkspaceStorage(t);
+  fill(form, { description: 'DESPESA QUOTA', value: '50', date: '2026-12-02' }); submit(form);
+  assert.equal(form.isConnected, true); assert.equal(form.elements.description.value, 'DESPESA QUOTA');
+  assert.equal(browserErrors.length, errors);
+  release(); fill(form, { value: '60' }); submit(form);
+  assert.equal(store.data.financial.expenses.length, count + 1);
+  assert.equal(store.load().financial.expenses.at(-1).value, 60);
+  assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+});
+
+test('triagem reenvia a tentativa sem duplicar e preserva histórico de submissões concluídas', t => {
+  click('[data-view="availability"]');
+  const form = document.getElementById('availability-form'), count = store.data.availabilityChecks.length;
+  const release = blockWorkspaceStorage(t);
+  fill(form, { brand: 'MARCA QUOTA', classes: '35', candidates: 'MARCA VIZINHA | 35 | Registro' }); submit(form);
+  assert.equal(store.data.availabilityChecks.length, count + 1);
+  release(); submit(form);
+  assert.equal(store.load().availabilityChecks.length, count + 1);
+  submit(form); assert.equal(store.load().availabilityChecks.length, count + 2);
+});
+
+test('portal revogado após falha local não reaparece na tentativa de recuperação', async t => {
+  const release = blockWorkspaceStorage(t), previousCloud = window.marcaFlowCloud, revoked = [];
+  window.marcaFlowCloud = { createClientPortal: async () => ({ id: 'portal-sintetico-revogado', token: 'sintetico' }), revokeClientPortal: async id => revoked.push(id) };
+  t.after(() => { window.marcaFlowCloud = previousCloud; });
+  const owner = store.data.clients[0];
+  await assert.rejects(generateClientLink(owner.id), { code: 'workspace/storage-error' });
+  assert.deepEqual(revoked, ['portal-sintetico-revogado']);
+  assert.equal(store.workspaceSession.snapshot().payload.clients[0].portalIds.includes('portal-sintetico-revogado'), false);
+  release(); store.workspaceSession.retrySave();
+  assert.equal(store.load().clients[0].portalIds.includes('portal-sintetico-revogado'), false);
+});
+
+test('falha ao gravar restauração ou CSV reverte integralmente e não deixa rascunho falso', t => {
+  const before = structuredClone(store.data), previousCache = localStorage.getItem(store.workspaceKey(null));
+  blockWorkspaceStorage(t);
+  assert.throws(() => Backup.importWorkspace(JSON.stringify({ clients: [{ id: 'replacement', name: 'NÃO APLICAR' }] })), { code: 'workspace/storage-error' });
+  assert.deepEqual(store.data, before); assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+  assert.throws(() => imports.importPortfolio('marca;titular;classes\nNÃO APLICAR;TITULAR;35', 'teste.csv'), { code: 'workspace/storage-error' });
+  assert.deepEqual(store.data, before); assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+  assert.equal(localStorage.getItem(store.workspaceKey(null)), previousCache);
 });
 
 test('trocar de conta e sair limpa a memória e os formulários', async () => {

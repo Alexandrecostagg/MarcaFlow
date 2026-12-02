@@ -33,8 +33,13 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   const data = emptyWorkspace();
   let uid = null, generation = 0, timer, unsubscribe, inFlight, edit = 0, envelope, ready = false, status = "local";
   let recoveryTimer, deferredTimer, deferredRemote, watchEpoch = 0, watching = false;
+  let memoryDraft;
   let retryDelay = retryMs;
-  const emit = (next, error = null) => { status = next; onStatus({ status, uid, pending: Boolean(envelope?.pending), error }); };
+  const emit = (next, error = null) => {
+    if (memoryDraft && next !== "unsaved") memoryDraft.previousStatus = next;
+    status = memoryDraft ? "unsaved" : next;
+    onStatus({ status, uid, pending: Boolean(memoryDraft || envelope?.pending), error });
+  };
   const replace = payload => { Object.keys(data).forEach(key => delete data[key]); Object.assign(data, normalizeWorkspace(payload)); onChange(data); };
   const pendingKey = owner => `${workspaceKey(owner)}:pending:${sessionId}`;
   const persist = (next = envelope) => {
@@ -51,11 +56,11 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   };
   const schedule = (delay = debounceMs) => {
     clearTimeout(timer);
-    if (uid && envelope?.pending && !["conflict", "error"].includes(status)) timer = setTimeout(() => { void flush(); }, delay);
+    if (!memoryDraft && uid && envelope?.pending && !["conflict", "error"].includes(status)) timer = setTimeout(() => { void flush(); }, delay);
   };
   function clearRecovery() { clearTimeout(recoveryTimer); recoveryTimer = undefined; }
   function scheduleRecovery() {
-    if (recoveryTimer !== undefined || !uid || ["conflict", "error"].includes(status)) return;
+    if (memoryDraft || recoveryTimer !== undefined || !uid || ["conflict", "error"].includes(status)) return;
     const token = generation;
     recoveryTimer = setTimeout(() => {
       recoveryTimer = undefined;
@@ -78,7 +83,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     const stop = unsubscribe; unsubscribe = undefined; stop?.();
   }
   function ensureWatch() {
-    if (watching || !transport.watch || !uid || !ready || status === "error") return;
+    if (memoryDraft || watching || !transport.watch || !uid || !ready || status === "error") return;
     const token = generation, epoch = ++watchEpoch, owner = uid;
     watching = true;
     try {
@@ -101,7 +106,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     return revision;
   }
   function scheduleDeferred() {
-    if (deferredTimer !== undefined || !deferredRemote || !uid) return;
+    if (memoryDraft || deferredTimer !== undefined || !deferredRemote || !uid) return;
     const token = generation;
     deferredTimer = setTimeout(() => {
       deferredTimer = undefined;
@@ -109,7 +114,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     }, deferMs);
   }
   function drainDeferred() {
-    if (!deferredRemote || !ready) return;
+    if (memoryDraft || !deferredRemote || !ready) return;
     if (status === "error" && !deferredRemote.options.allowRetry) return;
     if (inFlight || !canApplyRemote()) { scheduleDeferred(); return; }
     const next = deferredRemote; deferredRemote = undefined;
@@ -121,7 +126,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       if (status === "loading") emit("error", new Error("A versão remota é anterior à última revisão confirmada. A cópia local foi preservada."));
       return;
     }
-    if (inFlight || (status === "error" && !options.allowRetry) || (!options.discardPending && !canApplyRemote())) {
+    if (memoryDraft || inFlight || (status === "error" && !options.allowRetry) || (!options.discardPending && !canApplyRemote())) {
       if (!deferredRemote || revision >= revisionOf(deferredRemote.value)) deferredRemote = { value: structuredClone(remote), options };
       scheduleDeferred();
     } else acceptRemote(remote, options);
@@ -154,7 +159,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   async function start(owner = null) {
     const token = ++generation;
     clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined; deferredRemote = undefined;
-    stopWatch(); inFlight = undefined; ready = false;
+    stopWatch(); inFlight = undefined; ready = false; memoryDraft = undefined;
     uid = owner; edit = 0; retryDelay = retryMs;
     // Limpa a memória antes de qualquer leitura ou espera de rede.
     replace(emptyWorkspace());
@@ -179,13 +184,34 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     if (status === "conflict") throw new Error("Resolva o conflito de sincronização antes de editar a carteira.");
     const next = { ...envelope, payload: normalizeWorkspace(payload), pending: Boolean(uid), savedAt: new Date().toISOString() };
     // Se o disco estiver cheio, não anunciamos sucesso nem enviamos uma cópia não recuperável.
-    storage.setItem(uid ? pendingKey(uid) : workspaceKey(uid), JSON.stringify(next));
-    envelope = next; edit++;
+    try { persist(next); }
+    catch (error) {
+      memoryDraft = { payload: next.payload, savedAt: next.savedAt, previousStatus: memoryDraft?.previousStatus || status };
+      clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined;
+      emit("unsaved", error); throw error;
+    }
+    envelope = next; edit++; memoryDraft = undefined;
     if (uid) { emit("pending"); schedule(); } else emit("local");
+    scheduleDeferred();
+  }
+  function retrySave() {
+    if (!memoryDraft) return;
+    const payload = memoryDraft.payload;
+    save(payload); replace(payload);
+  }
+  // Usado apenas por operações que revertem integralmente uma tentativa falha.
+  function rollbackMemoryDraft(payload = envelope.payload) {
+    if (!memoryDraft) return;
+    const previousStatus = memoryDraft.previousStatus;
+    memoryDraft = undefined;
+    replace(payload); emit(previousStatus);
+    if (envelope.pending && previousStatus === "pending") schedule();
+    if (previousStatus === "offline") scheduleRecovery();
+    ensureWatch(); scheduleDeferred();
   }
   async function flush() {
     clearTimeout(timer);
-    if (!uid || !ready || !envelope?.pending || ["conflict", "error"].includes(status)) return;
+    if (memoryDraft || !uid || !ready || !envelope?.pending || ["conflict", "error"].includes(status)) return;
     if (inFlight) return inFlight;
     const token = generation, owner = uid, version = edit;
     const payload = structuredClone(envelope.payload), expectedRevision = envelope.revision;
@@ -216,7 +242,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     return operation;
   }
   async function refresh({ discardPending = false } = {}) {
-    if (!uid || !ready || !envelope || inFlight) return;
+    if (memoryDraft || !uid || !ready || !envelope || inFlight) return;
     const token = generation, version = edit;
     try {
       const remote = await transport.load(uid);
@@ -242,5 +268,5 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     }
     return drafts.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   }
-  return { data, start, save, flush, refresh, close, pendingDrafts, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, snapshot: () => structuredClone(envelope) };
+  return { data, start, save, retrySave, rollbackMemoryDraft, flush, refresh, close, pendingDrafts, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, get hasUnpersistedChanges() { return Boolean(memoryDraft); }, snapshot: () => structuredClone(memoryDraft ? { ...envelope, payload: memoryDraft.payload, pending: true, memoryOnly: true, savedAt: memoryDraft.savedAt } : envelope) };
 }

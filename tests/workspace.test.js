@@ -277,8 +277,59 @@ test('outra aba não apaga a fila offline; rascunho sobrevive ao encerramento da
 test('falha de armazenamento não confirma salvamento e não envia payload', async t => {
   const { session, storage, remote } = harness(t); await session.start('A');
   storage.setItem = () => { throw new Error('quota'); };
-  session.data.clients.push({ id: 'x' }); assert.throws(() => session.save(), /quota/);
+  session.data.clients.push({ id: 'x' }); assert.throws(() => session.save(), { code: 'workspace/storage-error' });
   await session.flush(); assert.equal(remote.has('A'), false);
+});
+
+test('edição sem espaço permanece exportável e não é substituída por atualização remota', async t => {
+  let receive;
+  const { session, storage, remote } = harness(t, { transport: { watch: (_, next) => { receive = next; return () => {}; } } });
+  await session.start('A'); const write = storage.setItem;
+  storage.setItem = () => { throw Error('quota'); };
+  session.data.clients.push({ id: 'memoria' }); assert.throws(() => session.save());
+  assert.equal(session.status, 'unsaved'); assert.equal(session.hasUnpersistedChanges, true);
+  assert.equal(session.snapshot().pending, true);
+  assert.equal(session.snapshot().payload.clients[0].id, 'memoria');
+  remote.set('A', remoteVersion(1, 'remoto')); receive(remote.get('A')); await session.refresh(); await session.flush();
+  assert.equal(session.data.clients[0].id, 'memoria'); assert.equal(remote.get('A').payload.clients[0].id, 'remoto');
+  storage.setItem = write; session.retrySave(); await session.refresh();
+  assert.equal(session.status, 'conflict'); assert.equal(session.snapshot().payload.clients[0].id, 'memoria');
+});
+
+test('modo local recupera edição em memória quando o armazenamento volta', async t => {
+  const { session, storage, remote } = harness(t); await session.start();
+  const write = storage.setItem; storage.setItem = () => { throw Error('quota'); };
+  session.data.clients.push({ id: 'local-novo' }); assert.throws(() => session.save());
+  assert.equal(session.status, 'unsaved'); assert.equal(session.snapshot().pending, true);
+  storage.setItem = write; session.retrySave();
+  assert.equal(session.status, 'local'); assert.equal(session.hasUnpersistedChanges, false);
+  assert.equal(session.snapshot().pending, false);
+  assert.equal(JSON.parse(storage.getItem(workspaceKey(null))).payload.clients[0].id, 'local-novo');
+  assert.equal(remote.size, 0);
+});
+
+test('confirmação de gravação anterior não anuncia sucesso de edição que ficou só na memória', async t => {
+  let complete;
+  const { session, storage, transport } = harness(t); const send = transport.save;
+  transport.save = (...args) => new Promise(resolve => { complete = () => send(...args).then(resolve); });
+  await session.start('A'); session.data.clients.push({ id: 'duravel' }); session.save();
+  const saving = session.flush(), write = storage.setItem;
+  storage.setItem = () => { throw Error('quota'); };
+  session.data.clients.push({ id: 'memoria' }); assert.throws(() => session.save());
+  complete(); await saving;
+  assert.equal(session.status, 'unsaved'); assert.equal(session.snapshot().payload.clients.length, 2);
+  storage.setItem = write; transport.save = send; session.retrySave(); await session.flush();
+  assert.equal(session.snapshot().revision, 2); assert.equal(session.status, 'synced');
+  assert.equal(session.snapshot().payload.clients.length, 2);
+});
+
+test('troca de conta remove rascunho em memória sem misturar titulares', async t => {
+  const { session, storage } = harness(t); await session.start('A');
+  const write = storage.setItem; storage.setItem = () => { throw Error('quota'); };
+  session.data.clients.push({ id: 'memoria-A' }); assert.throws(() => session.save());
+  storage.setItem = write; await session.start('B');
+  assert.equal(session.hasUnpersistedChanges, false); assert.equal(session.snapshot().pending, false);
+  assert.deepEqual(session.data.clients, []); assert.equal(session.uid, 'B');
 });
 
 test('validação mantém o financeiro e rejeita backup malformado ou excessivo', () => {

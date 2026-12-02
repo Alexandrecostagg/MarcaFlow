@@ -23,6 +23,27 @@ function escapeHtml(value) {
 function openModal(id) { document.getElementById(id).showModal(); }
 function closeModal(id) { document.getElementById(id).close(); }
 
+// O store já apresenta este erro recuperável; interromper o handler mantém o formulário.
+function guardWorkspaceAction(action) {
+  const handle = error => { if (error?.code !== "workspace/storage-error") throw error; };
+  return function (...args) {
+    try {
+      const result = action.apply(this, args);
+      return result && typeof result.catch === "function" ? result.catch(handle) : result;
+    } catch (error) { return handle(error); }
+  };
+}
+
+// Uma tentativa sem gravação reutiliza o registro; submissões já salvas criam histórico.
+function stageFormRecord(form, records, values) {
+  const current = records.find(item => item.id === form.dataset.stagedId);
+  if (current) return Object.assign(current, values);
+  const record = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...values };
+  form.dataset.stagedId = record.id;
+  records.unshift(record);
+  return record;
+}
+
 function sanitizeXmlText(xmlText) {
   if (typeof xmlText !== "string") throw new Error("XML inválido: texto não é string.");
   if (xmlText.length > 10485760) throw new Error("XML muito grande: limite de 10MB excedido.");
@@ -116,4 +137,4 @@ function downloadJson(payload, fileName) {
   URL.revokeObjectURL(url);
 }
 
-export { escapeHtml, openModal, closeModal, sanitizeXmlText, validateJsonPayload, validateMonitorReport, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, flowStageByStatus, legacyDiscountCategory };
+export { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeXmlText, validateJsonPayload, validateMonitorReport, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, flowStageByStatus, legacyDiscountCategory };
