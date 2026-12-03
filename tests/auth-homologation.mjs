@@ -91,3 +91,29 @@ test('rede desativada no SDK se recupera e atualização adiada por edição che
   assert.equal(session.data.processes[0].brand,'MARCA APOS RECONEXAO');
  }finally{session.close();}
 });
+
+
+test('quota preserva rascunho; recuperação sincroniza uma vez e sobrevive à reabertura com SDK real', async () => {
+ const peer=context('quota-peer');await signInWithEmailAndPassword(peer.auth,emailA,password);
+ const before=await first.transport.load(uidA),cache=new Map(),sessions=[];
+ let blocked=false;
+ const storage={getItem:key=>cache.get(key)??null,setItem:(key,value)=>{if(blocked)throw new DOMException('Quota sintética','QuotaExceededError');cache.set(key,value);},removeItem:key=>cache.delete(key)};
+ const open=transport=>{const session=createWorkspaceSession({storage,transport,sessionId:'quota-recovery',debounceMs:100000});sessions.push(session);return session;};
+ try{
+  const session=open(first.transport);await session.start(uidA);
+  blocked=true;session.data.clients.push({id:'quota-sintetica',name:'Cliente quota sintética'});
+  assert.throws(()=>session.save(),{code:'workspace/storage-error'});
+  assert.equal(session.status,'unsaved');assert.equal(session.snapshot().memoryOnly,true);
+  assert.equal(session.snapshot().payload.clients.filter(item=>item.id==='quota-sintetica').length,1);
+  await session.flush();assert.deepEqual(await peer.transport.load(uidA),before);
+  blocked=false;session.retrySave();await session.flush();
+  assert.equal(session.status,'synced');assert.equal(session.hasUnpersistedChanges,false);
+  const confirmed=await peer.transport.load(uidA);
+  assert.equal(confirmed.revision,before.revision+1);
+  assert.equal(confirmed.payload.clients.filter(item=>item.id==='quota-sintetica').length,1);
+  session.close();
+  const reopened=open(peer.transport);await reopened.start(uidA);
+  assert.equal(reopened.status,'synced');assert.equal(reopened.snapshot().pending,false);
+  assert.deepEqual(reopened.data,confirmed.payload);
+ }finally{for(const session of sessions)session.close();}
+});

@@ -79,6 +79,143 @@ test('lançamentos financeiros têm criação, edição, exclusão e backup comp
   assert.equal(store.load().financial.honorarios[0].value, 120);
 });
 
+for (const [kind, button] of [['honorarios', '#add-honorario'], ['grus', '#add-gru']]) {
+  test(`trocar o processo de ${kind} atualiza também o cliente do lançamento`, t => {
+    const previous = structuredClone(store.data);
+    t.after(() => { store.setData(previous); store.save(); window.render(); });
+    store.setData({ ...previous, clients: [{ id: 'finance-c1', name: 'Cliente um' }, { id: 'finance-c2', name: 'Cliente dois' }], processes: [
+      { id: 'finance-p1', clientId: 'finance-c1', brand: 'Processo um' }, { id: 'finance-p2', clientId: 'finance-c2', brand: 'Processo dois' }
+    ], financial: { honorarios: [], faturas: [], grus: [], expenses: [] } });
+    click('[data-view="financial"]'); click(button);
+    let form = document.getElementById('financial-entry-form');
+    fill(form, { description: 'Lançamento sintético', value: '25.30', date: '2026-12-02', processId: 'finance-p1' }); submit(form);
+    const entry = store.data.financial[kind][0]; assert.equal(entry.clientId, 'finance-c1');
+    click(`[data-financial-edit="${kind}:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+    fill(form, { description: 'Lançamento transferido', processId: 'finance-p2' }); submit(form);
+    const saved = store.load().financial[kind][0];
+    assert.equal(saved.processId, 'finance-p2'); assert.equal(saved.clientId, 'finance-c2');
+    click(`[data-financial-edit="${kind}:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+    const release = blockWorkspaceStorage(t);
+    fill(form, { processId: 'finance-p1' }); submit(form);
+    assert.equal(store.workspaceSession.status, 'unsaved');
+    const cached = JSON.parse(localStorage.getItem(store.workspaceKey(null))).payload.financial[kind][0];
+    assert.equal(cached.clientId, 'finance-c2');
+    release(); submit(form);
+    assert.equal(store.load().financial[kind].length, 1);
+    assert.equal(store.load().financial[kind][0].id, entry.id);
+    assert.equal(store.load().financial[kind][0].processId, 'finance-p1');
+    assert.equal(store.load().financial[kind][0].clientId, 'finance-c1');
+    assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
+  });
+}
+
+test('fatura vencida participa do saldo a receber e mantém o status ao editar', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const financial = { honorarios: [], faturas: [
+    { id: 'overdue-invoice', clientId: previous.clients[0].id, items: [{ description: 'Fatura vencida sintética', value: 75 }], total: 75, status: 'overdue', dueDate: '2026-01-01' },
+    { id: 'cancelled-invoice', clientId: previous.clients[0].id, items: [{ description: 'Cancelada', value: 200 }], total: 200, status: 'cancelled' }
+  ], grus: [], expenses: [] };
+  store.setData({ ...previous, financial });
+  assert.equal(window.calculateFinancialTotals().honorariosPending, 75);
+  click('[data-view="financial"]'); click('[data-financial-edit="faturas:overdue-invoice"]');
+  const form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.status.value, 'overdue');
+  fill(form, { description: 'Descrição revisada' }); submit(form);
+  assert.equal(store.load().financial.faturas[0].status, 'overdue');
+  assert.equal(window.calculateFinancialTotals().honorariosPending, 75);
+});
+
+test('GRU mantém descrição, código, data e comprovante no cadastro e backup', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  click('[data-view="financial"]'); click('#add-gru');
+  let form = document.getElementById('financial-entry-form');
+  fill(form, { description: 'GRU sintética de teste', value: '12.30', date: '2026-11-20', code: 'QA-GRU', receipt: 'Referência sintética' }); submit(form);
+  const entry = store.load().financial.grus.at(-1);
+  assert.equal(entry.description, 'GRU sintética de teste');
+  assert.equal(entry.paymentDate, '2026-11-20'); assert.equal(entry.code, 'QA-GRU');
+  assert.equal(entry.receipt, 'Referência sintética'); assert.equal(entry.value, 12.3);
+  assert.equal(JSON.parse(JSON.stringify(Backup.snapshot())).financial.grus.at(-1).description, entry.description);
+  click(`[data-financial-edit="grus:${entry.id}"]`); form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.description.value, entry.description);
+  assert.equal(form.elements.code.value, entry.code); assert.equal(form.elements.receipt.value, entry.receipt);
+  assert.equal(form.elements.date.value, entry.paymentDate);
+  fill(form, { description: 'GRU revisada' }); submit(form);
+  assert.equal(store.load().financial.grus.at(-1).description, 'GRU revisada');
+});
+
+test('fatura soma itens em centavos e preserva o total na serialização', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ description: 'Item A', value: 0.1 }, { description: 'Item B', value: 0.2 }]);
+  assert.equal(invoice.total, 0.3);
+  const exported = JSON.parse(JSON.stringify(Backup.snapshot())).financial.faturas.find(item => item.id === invoice.id);
+  assert.equal(exported.total, 0.3); assert.deepEqual(exported.items.map(item => item.value), [0.1, 0.2]);
+});
+
+test('editar status, cliente e data da fatura preserva todos os itens e seus metadados', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.data.clients.push({ id: 'invoice-client-two', name: 'Novo cliente da fatura' });
+  const items = [{ id: 'item-a', description: 'Serviço A', value: 10.1, reference: 'QA-A' }, { id: 'item-b', description: 'Serviço B', value: 20.2, reference: 'QA-B' }];
+  const invoice = window.addFatura(store.data.clients[0].id, items, { status: 'pending', dueDate: '2026-12-10' });
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  fill(form, { status: 'paid', date: '2026-12-15', clientId: 'invoice-client-two' }); submit(form);
+  const saved = store.load().financial.faturas.find(item => item.id === invoice.id);
+  assert.deepEqual(saved.items, items);
+  assert.equal(saved.total, 30.3); assert.equal(saved.status, 'paid'); assert.equal(saved.dueDate, '2026-12-15');
+  assert.equal(saved.clientId, 'invoice-client-two'); assert.equal(saved.clientName, 'Novo cliente da fatura');
+});
+
+test('editar valores dos itens recalcula total e recupera falha de quota sem duplicar a fatura', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ id: 'a', description: 'Item A', value: 1.1 }, { id: 'b', description: 'Item B', value: 2.2, reference: 'PRESERVAR' }]);
+  const count = store.data.financial.faturas.length;
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.value.readOnly, true);
+  fill(form, { 'invoice-description-1': 'Item B revisado', 'invoice-value-0': '0.20', 'invoice-value-1': '0.10' });
+  form.elements['invoice-value-1'].dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(form.elements.value.value, '0.30');
+  const release = blockWorkspaceStorage(t); submit(form);
+  assert.equal(store.workspaceSession.status, 'unsaved'); assert.equal(form.isConnected, true);
+  assert.equal(JSON.parse(localStorage.getItem(store.workspaceKey(null))).payload.financial.faturas.find(item => item.id === invoice.id).total, 3.3);
+  release(); fill(form, { 'invoice-value-1': '0.40' }); submit(form);
+  const saved = JSON.parse(JSON.stringify(Backup.snapshot())).financial.faturas.find(item => item.id === invoice.id);
+  assert.equal(saved.total, 0.6); assert.equal(saved.items.length, 2);
+  assert.equal(saved.items[1].description, 'Item B revisado'); assert.equal(saved.items[1].reference, 'PRESERVAR');
+  assert.equal(saved.items[1].id, 'b'); assert.equal(store.load().financial.faturas.length, count);
+  assert.equal(Object.keys(saved).some(key => key.startsWith('invoice-')), false);
+});
+
+test('item inválido não altera a fatura nem a cópia salva', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const invoice = window.addFatura(store.data.clients[0].id, [{ description: 'Item A', value: 10 }, { description: 'Item B', value: 20 }]);
+  const before = structuredClone(invoice), cached = localStorage.getItem(store.workspaceKey(null)), errors = browserErrors.length;
+  click('[data-view="financial"]'); click(`[data-financial-edit="faturas:${invoice.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  fill(form, { 'invoice-value-1': '-1' }); submit(form);
+  assert.match(messages.at(-1), /valor positivo/); assert.deepEqual(invoice, before);
+  fill(form, { 'invoice-value-1': '20', 'invoice-description-1': '   ' }); submit(form);
+  assert.match(messages.at(-1), /descrição de cada item/); assert.deepEqual(invoice, before);
+  assert.equal(localStorage.getItem(store.workspaceKey(null)), cached); assert.equal(browserErrors.length, errors);
+});
+
+test('totais financeiros e renda líquida somam centavos sem resíduos decimais', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.setData({ ...previous, financial: {
+    honorarios: [{ id: 'h1', value: 0.1, status: 'paid' }, { id: 'h2', value: 0.2, status: 'paid' }, { id: 'hp', value: 0.1, status: 'pending' }, { id: 'hc', value: 50, status: 'cancelled' }],
+    faturas: [{ id: 'f1', total: 0.1, status: 'paid' }, { id: 'f2', total: 0.2, status: 'paid' }, { id: 'fv', total: 0.2, status: 'overdue' }, { id: 'fc', total: 50, status: 'cancelled' }],
+    grus: [{ id: 'g1', value: 0.1 }, { id: 'g2', value: 0.2 }], expenses: [{ id: 'e1', value: 0.1 }, { id: 'e2', value: 0.2 }]
+  } });
+  assert.deepEqual(window.calculateFinancialTotals(), { honorariosPaid: 0.3, honorariosPending: 0.3, faturasPaid: 0.3, grusPaid: 0.3, expenses: 0.3, netIncome: 0.3 });
+});
+
 test('importação de carteira é atômica e reimportar RPI não duplica despachos', async () => {
   const before = JSON.stringify(store.data);
   assert.throws(() => imports.importPortfolio('marca;titular;classes\nPRIMEIRA;Cliente;35\nINVALIDA;;', 'teste.csv'));
@@ -86,6 +223,221 @@ test('importação de carteira é atômica e reimportar RPI não duplica despach
   const xml = await fs.readFile('amostras/RM-DEMO.xml', 'utf8');
   imports.importRpiXml(xml, 'RM-DEMO.xml'); const count = store.data.movements.length;
   imports.importRpiXml(xml, 'RM-DEMO.xml'); assert.equal(store.data.movements.length, count); assert.equal(count, 1);
+});
+
+for (const blankColumns of [false, true]) {
+  test(`reimportar CSV preserva dados opcionais ${blankColumns ? 'vazios' : 'ausentes'} sem duplicar processo`, t => {
+    const previous = structuredClone(store.data);
+    t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+    const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+    const preserved = { status: 'Registrado', flowStage: 'Registro', notes: 'Observação a preservar', legalDeadline: '2027-01-15', internalDeadline: '2027-01-10', lastRpi: 'RPI QA', lastPublicationDate: '2026-12-02', lastDispatchCode: 'QA', lastDispatchName: 'Registro sintético', specification: 'Especificação a preservar', filingDate: '2026-01-05', nextAction: 'Próxima ação a preservar' };
+    Object.assign(process, preserved); store.save();
+    const count = store.data.processes.length;
+    const header = 'numero_processo;marca;titular;classes' + (blankColumns ? ';status;observacoes;prazo_legal;prazo_interno;ultima_rpi;data_publicacao;nome_despacho;etapa' : '');
+    const row = `${process.number};MARCA REVISADA;${owner.name};42` + (blankColumns ? ';;;;;;;;' : '');
+    imports.importPortfolio(header + '\n' + row, 'atualizacao.csv');
+    const saved = store.load().processes.find(item => item.id === process.id);
+    assert.equal(store.data.processes.length, count); assert.equal(saved.brand, 'MARCA REVISADA'); assert.equal(saved.classes, '42');
+    for (const [key, value] of Object.entries(preserved)) assert.equal(saved[key], value, key);
+    assert.deepEqual(store.load().financial, previous.financial);
+  });
+}
+
+test('carteira JSON aceita número de processo numérico e atualiza somente campos preenchidos', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+  Object.assign(process, { status: 'Registrado', notes: 'Antes', legalDeadline: '2027-01-15' }); store.save();
+  const count = store.data.processes.length;
+  imports.importPortfolio(JSON.stringify({ processes: [{ number: Number(process.number), brand: 'JSON REVISADO', client: owner.name, classes: '35', notes: 'Depois', nextAction: 'Conferir atualização' }] }), 'carteira.json');
+  const saved = store.load().processes.find(item => item.id === process.id);
+  assert.equal(store.data.processes.length, count); assert.equal(saved.number, String(Number(process.number)));
+  assert.equal(saved.notes, 'Depois'); assert.equal(saved.nextAction, 'Conferir atualização');
+  assert.equal(saved.status, 'Registrado'); assert.equal(saved.legalDeadline, '2027-01-15');
+});
+
+test('número de processo malformado em JSON rejeita o lote sem aplicar a linha anterior', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const number of [null, {}, [927845610], 927845610.5, -927845610, 1e30]) {
+    const records = [{ number: '999999998', brand: 'LINHA VALIDA', client: 'Cliente sintético', classes: '35' }, { number, brand: 'LINHA INVALIDA', client: 'Cliente sintético', classes: '35' }];
+    assert.throws(() => imports.importPortfolio(JSON.stringify(records), 'lote.json'), /Número de processo inválido/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+for (const field of ['filingDate', 'legalDeadline', 'internalDeadline', 'lastPublicationDate']) {
+  test(`carteira JSON rejeita ${field} inválido antes de alterar dados ou cache`, t => {
+    const previous = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+    t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+    const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+    for (const invalid of ['2026-02-30', '2026-13-01', '03/12/2026', 'data-invalida', {}, true, 20261203]) {
+      const record = { number: process.number, brand: 'NÃO APLICAR', client: owner.name, classes: '35', [field]: invalid };
+      assert.throws(() => imports.importPortfolio(JSON.stringify([record]), 'data-invalida.json'), /Data inválida/i);
+      assert.deepEqual(store.data, previous); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+    }
+  });
+}
+
+test('CSV com data inválida rejeita todas as linhas do lote', t => {
+  const previous = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  for (const column of ['data_deposito', 'prazo_legal', 'prazo_interno', 'data_publicacao']) {
+    const csv = `numero_processo;marca;titular;classes;${column}\n999999987;LINHA VALIDA;Titular data sintética;35;2026-12-03\n999999988;LINHA INVALIDA;Titular data sintética;35;2026-02-30`;
+    assert.throws(() => imports.importPortfolio(csv, 'lote-data-invalida.csv'), /Data inválida/i);
+    assert.deepEqual(store.data, previous); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+test('carteira aceita datas válidas de ano bissexto em todos os campos', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const record = { number: '999999986', brand: 'MARCA BISSEXTA', client: 'Titular data sintética', classes: '35', filingDate: '2028-02-29', lastPublicationDate: '2028-02-29', legalDeadline: '2028-02-29', internalDeadline: '2028-02-29' };
+  imports.importPortfolio(JSON.stringify([record]), 'data-valida.json');
+  const saved = store.load().processes.find(item => item.number === record.number);
+  for (const field of ['filingDate', 'lastPublicationDate', 'legalDeadline', 'internalDeadline']) assert.equal(saved[field], record[field]);
+});
+
+test('datas nulas ou vazias no JSON não apagam datas existentes do processo', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+  const dates = { filingDate: '2026-01-10', lastPublicationDate: '2026-12-02', legalDeadline: '2027-01-10', internalDeadline: '2027-01-05' };
+  Object.assign(process, dates); store.save();
+  imports.importPortfolio(JSON.stringify([{ number: process.number, brand: process.brand, client: owner.name, classes: process.classes, filingDate: null, lastPublicationDate: '', legalDeadline: null, internalDeadline: '' }]), 'datas-vazias.json');
+  const saved = store.load().processes.find(item => item.id === process.id);
+  for (const [field, value] of Object.entries(dates)) assert.equal(saved[field], value);
+});
+
+function useSameNameClients(t) {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  store.setData({ ...previous, clients: [
+    { id: 'same-name-1', name: 'Titular sintético igual', document: '000.000.000-01' },
+    { id: 'same-name-2', name: 'Titular sintético igual', document: '000.000.000-02' }
+  ], processes: [{ id: 'known-owner-process', number: '999999990', brand: 'MARCA EXISTENTE', classes: '35', clientId: 'same-name-2' }] });
+  store.save();
+}
+
+test('documento prevalece sobre nome igual e aceita diferenças de pontuação', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes;cpf_cnpj\n999999991;MARCA DOCUMENTO;Titular sintético igual;35;00000000002', 'documento.csv');
+  assert.equal(store.load().processes.find(item => item.number === '999999991').clientId, 'same-name-2');
+  assert.equal(store.load().clients.length, 2);
+  assert.equal(buildPortalPayload(store.data, 'same-name-1').processes.length, 0);
+  assert.ok(buildPortalPayload(store.data, 'same-name-2').processes.some(item => item.brand === 'MARCA DOCUMENTO'));
+});
+
+test('documento diferente cria outro cliente mesmo quando o nome coincide', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes;cpf_cnpj\n999999992;NOVO TITULAR;Titular sintético igual;35;00000000003', 'novo-documento.csv');
+  const owner = store.load().clients.find(item => item.document === '00000000003');
+  assert.ok(owner); assert.equal(store.load().clients.length, 3);
+  assert.equal(store.load().processes.find(item => item.number === '999999992').clientId, owner.id);
+  assert.equal(store.load().clients.find(item => item.id === 'same-name-1').document, '000.000.000-01');
+});
+
+test('nome ambíguo sem documento rejeita o lote sem aplicar a linha anterior', t => {
+  useSameNameClients(t);
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  const csv = 'numero_processo;marca;titular;classes\n999999993;VALIDA;Outro titular sintético;35\n999999994;AMBIGUA;Titular sintético igual;35';
+  assert.throws(() => imports.importPortfolio(csv, 'ambiguo.csv'), /ambíguo|CPF.*CNPJ/i);
+  assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+});
+
+test('reimportação sem documento mantém o cliente conhecido entre titulares de mesmo nome', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes\n999999990;MARCA REVISADA;Titular sintético igual;42', 'vinculo.csv');
+  assert.equal(store.load().processes[0].clientId, 'same-name-2');
+  assert.equal(store.load().processes[0].brand, 'MARCA REVISADA'); assert.equal(store.load().clients.length, 2);
+});
+
+test('documento duplicado em dois clientes exige revisão em vez de escolher o primeiro', t => {
+  useSameNameClients(t); store.data.clients[1].document = '00000000001'; store.save();
+  const before = structuredClone(store.data);
+  const csv = 'numero_processo;marca;titular;classes;cpf_cnpj\n999999995;DOCUMENTO DUPLICADO;Titular sintético igual;35;000.000.000-01';
+  assert.throws(() => imports.importPortfolio(csv, 'duplicado.csv'), /mesmo documento|duplicado/i);
+  assert.deepEqual(store.data, before);
+});
+
+test('documento de titular malformado rejeita o lote sem alterações parciais', t => {
+  useSameNameClients(t);
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const clientDocument of [null, {}, [123], -1, 0.5, 1e30, '...']) {
+    const records = [{ number: '999999996', brand: 'LINHA VALIDA', client: 'Outro titular', classes: '35' }, { number: '999999997', brand: 'LINHA INVALIDA', client: 'Titular sintético igual', classes: '35', clientDocument }];
+    assert.throws(() => imports.importPortfolio(JSON.stringify(records), 'documento-invalido.json'), /Documento do titular inválido/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+test('editar processo mantém a última publicação e impede regressão por RPI antiga', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0];
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-RECENTE', publicationDate: '2026-12-02', movements: [{
+    processNumber: process.number, dispatchCode: 'QA-REGISTRO', dispatchName: 'Registro sintético',
+    status: 'Registrado', legalDeadline: '2027-01-20', internalDeadline: '2027-01-10'
+  }] }), 'recente.json');
+  const publication = Object.fromEntries(['lastRpi', 'lastDispatchCode', 'lastDispatchName', 'lastPublicationDate'].map(key => [key, process[key]]));
+  resetListFilters(); click('.process-row'); click('#edit-process-btn');
+  const form = document.getElementById('process-form');
+  fill(form, { notes: 'Anotação após importação', nextAction: 'Conferir documento sintético' }); submit(form);
+  const saved = store.load().processes.find(item => item.id === process.id);
+  for (const [key, value] of Object.entries(publication)) assert.equal(saved[key], value, key);
+  assert.equal(saved.notes, 'Anotação após importação');
+  assert.equal(saved.nextAction, 'Conferir documento sintético');
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-ANTERIOR', publicationDate: '2026-01-01', movements: [{
+    processNumber: process.number, dispatchCode: 'QA-ANTIGO', dispatchName: 'Exame anterior', status: 'Em exame',
+    legalDeadline: '2026-02-01', internalDeadline: '2026-01-20'
+  }] }), 'anterior-apos-edicao.json');
+  imports.importRpiXml(`<revista numero="QA-XML-ANTIGA" data="03/01/2026"><processo numero="${process.number}"><despachos><despacho codigo="QA-XML-ANTIGO" nome="Exigência formal"/></despachos></processo></revista>`, 'anterior-apos-edicao.xml');
+  const current = store.load().processes.find(item => item.id === process.id);
+  assert.equal(current.status, 'Registrado');
+  assert.equal(current.legalDeadline, '2027-01-20');
+  assert.equal(current.internalDeadline, '2027-01-10');
+  for (const [key, value] of Object.entries(publication)) assert.equal(current[key], value, key);
+  assert.ok(store.load().movements.some(item => item.dispatchCode === 'QA-ANTIGO'));
+  assert.ok(store.load().movements.some(item => item.dispatchCode === 'QA-XML-ANTIGO'));
+});
+
+test('relatório RPI rejeita datas de publicação impossíveis sem alterar a carteira', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const publicationDate of ['2026-02-30', '2025-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '2026-01-00']) {
+    assert.throws(() => imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-DATA', publicationDate, movements: [] }), 'data-invalida.json'), /data de publicação válida/i);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+for (const field of ['publicationDate', 'legalDeadline', 'internalDeadline']) {
+  test(`data inválida em ${field} rejeita todas as movimentações antes de alterar o processo`, () => {
+    const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+    const number = store.data.processes[0].number;
+    for (const invalid of ['2026-02-30', '2026-13-01', 'data-invalida', [], false, 0]) {
+      const report = { rpi: 'QA-DATA-MOVIMENTO', publicationDate: '2026-12-03', movements: [
+        { processNumber: number, dispatchCode: 'VALIDO', status: 'Deferido' },
+        { processNumber: number, dispatchCode: 'INVALIDO', status: 'Indeferido', [field]: invalid }
+      ] };
+      assert.throws(() => imports.importMonitorReportJson(JSON.stringify(report), 'movimento-invalido.json'), /data inválida/i);
+      assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+    }
+  });
+}
+
+test('relatório RPI aceita ano bissexto e datas opcionais vazias sem perder a publicação', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0];
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-BISSEXTO', publicationDate: '2028-02-29', movements: [
+    { processNumber: process.number, dispatchCode: 'QA-LEAP', status: 'Registrado', publicationDate: '', legalDeadline: null, internalDeadline: '' }
+  ] }), 'bissexto.json');
+  assert.equal(store.load().processes.find(item => item.id === process.id).lastPublicationDate, '2028-02-29');
+});
+
+test('XML rejeita data impossível ou inválida antes de registrar a importação', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const date of ['30/02/2026', '31/04/2026', '29/02/2025', '2026-13-01', 'data-invalida']) {
+    assert.throws(() => imports.importRpiXml(`<revista numero="QA-DATA-XML" data="${date}"></revista>`, 'data-invalida.xml'), /Data de publicação inválida/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
 });
 
 test('publicação antiga não regride status recente e XML sem data é rejeitado', () => {
@@ -214,6 +566,7 @@ test('nova tentativa global funciona no modo local e impede troca de conta antes
   document.getElementById('client-modal').close();
   assert.equal(document.getElementById('retry-sync').hidden, false);
   assert.equal(document.getElementById('retry-sync').textContent, 'Tentar salvar novamente');
+  assert.equal(document.getElementById('retry-sync').getAttribute('aria-label'), 'Tentar salvar novamente');
   click('#cloud-auth-button');
   assert.match(messages.at(-1), /antes de entrar/);
   const unload = new dom.window.Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload);
@@ -269,6 +622,60 @@ test('falha ao gravar restauração ou CSV reverte integralmente e não deixa ra
   assert.throws(() => imports.importPortfolio('marca;titular;classes\nNÃO APLICAR;TITULAR;35', 'teste.csv'), { code: 'workspace/storage-error' });
   assert.deepEqual(store.data, before); assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
   assert.equal(localStorage.getItem(store.workspaceKey(null)), previousCache);
+});
+
+for (const [inputId, name, text] of [
+  ['rpi-file-input', 'rpi.xml', '<revista numero="QA-LEITURA" data="02/12/2026"></revista>'],
+  ['monitor-report-input', 'rpi.json', JSON.stringify({ rpi: 'QA-LEITURA', publicationDate: '2026-12-02', movements: [] })],
+  ['portfolio-import-input', 'carteira.csv', 'marca;titular;classes\nCARTEIRA ATRASADA;TITULAR SINTETICO;35'],
+  ['backup-restore-input', 'backup.json', JSON.stringify({ clients: [{ id: 'leitura-atrasada', name: 'NÃO APLICAR' }] })]
+]) {
+  test(`leitura de ${name} não atravessa troca de conta, inclusive ao voltar à conta inicial`, async t => {
+    const previousCloud = window.marcaFlowCloud;
+    window.marcaFlowCloud = { loadWorkspace: async () => null, saveWorkspace: async () => 1, watchWorkspace: () => () => {} };
+    const input = document.getElementById(inputId), originalFiles = Object.getOwnPropertyDescriptor(input, 'files');
+    t.after(async () => {
+      if (originalFiles) Object.defineProperty(input, 'files', originalFiles); else delete input.files;
+      await store.workspaceSession.start(); window.marcaFlowCloud = previousCloud;
+    });
+    for (const returnToOriginal of [false, true]) {
+      await store.workspaceSession.start('qa-import-A');
+      let finish;
+      Object.defineProperty(input, 'files', { configurable: true, value: [{ name, text: () => new Promise(resolve => { finish = resolve; }) }] });
+      input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await store.workspaceSession.start('qa-import-B');
+      if (returnToOriginal) await store.workspaceSession.start('qa-import-A');
+      const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(store.workspaceSession.uid));
+      finish(text); await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(store.data, before);
+      assert.equal(localStorage.getItem(store.workspaceKey(store.workspaceSession.uid)), cached);
+      assert.match(messages.at(-1), /conta.*mudou|sessão.*mudou/i);
+    }
+    await store.workspaceSession.start('qa-import-active');
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ name, text: async () => text }] });
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    if (inputId === 'portfolio-import-input') assert.equal(store.data.processes[0].brand, 'CARTEIRA ATRASADA');
+    else if (inputId === 'backup-restore-input') assert.equal(store.data.clients[0].id, 'leitura-atrasada');
+    else assert.equal(store.data.imports[0].fileName, name);
+  });
+}
+
+test('nova seleção de carteira vence a leitura anterior mesmo quando termina primeiro', async t => {
+  const previousCloud = window.marcaFlowCloud, input = document.getElementById('portfolio-import-input');
+  window.marcaFlowCloud = { loadWorkspace: async () => null, saveWorkspace: async () => 1, watchWorkspace: () => () => {} };
+  t.after(async () => { delete input.files; await store.workspaceSession.start(); window.marcaFlowCloud = previousCloud; });
+  await store.workspaceSession.start('qa-import-selection');
+  let finish;
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'primeira.csv', text: () => new Promise(resolve => { finish = resolve; }) }] });
+  input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'segunda.csv', text: async () => 'marca;titular;classes\nSEGUNDA SELECAO;TITULAR;35' }] });
+  input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  finish('marca;titular;classes\nPRIMEIRA SELECAO;TITULAR;35');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(store.data.processes.map(item => item.brand), ['SEGUNDA SELECAO']);
+  assert.equal(store.workspaceSession.hasUnpersistedChanges, false);
 });
 
 test('trocar de conta e sair limpa a memória e os formulários', async () => {

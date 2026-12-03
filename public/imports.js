@@ -1,6 +1,6 @@
 import { data, client, processById, save, setData, ensureCollections, workspaceSession } from "./store.js?v=2026.12.01";
 import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
-import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.12.01";
+import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate } from "./utils.js?v=2026.12.01";
 import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
 import { openModal, closeModal } from "./utils.js?v=2026.12.01";
 
@@ -57,8 +57,24 @@ function standardizeImportedProcess(record, workspace = data) {
   const brand = valueOf(record, "brand", "marca");
   const classes = valueOf(record, "classes", "classes nice", "classe", "classlist");
   if (!brand || !clientName || !classes) throw new Error("Cada linha precisa informar marca, titular/cliente e classes.");
+  const rawNumber = valueOf(record, "number", "numero processo", "processo");
+  if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
+  const number = String(rawNumber).replace(/\D/g, "");
+  const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);
   const clientDocument = valueOf(record, "clientdocument", "cpf cnpj", "documento", "cpf/cnpj");
-  let currentClient = data.clients.find(item => normalizeKey(item.name) === normalizeKey(clientName) || (clientDocument && item.document === clientDocument));
+  if (typeof clientDocument !== "string" && (typeof clientDocument !== "number" || !Number.isSafeInteger(clientDocument) || clientDocument < 0)) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const documentKey = normalizeKey(clientDocument);
+  if (String(clientDocument).trim() && !documentKey) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const names = data.clients.filter(item => normalizeKey(item.name) === normalizeKey(clientName));
+  let currentClient;
+  if (documentKey) {
+    const matches = data.clients.filter(item => normalizeKey(item.document) === documentKey);
+    if (matches.length > 1) throw new Error("Há clientes com o mesmo documento. Revise os cadastros antes de importar.");
+    currentClient = matches[0];
+  } else if (names.length > 1) {
+    currentClient = names.find(item => item.id === existing?.clientId);
+    if (!currentClient) throw new Error("Titular ambíguo: há clientes com o mesmo nome. Informe CPF/CNPJ para identificar o titular.");
+  } else currentClient = names[0];
   if (!currentClient) {
     currentClient = {
       id: crypto.randomUUID(), name: clientName, document: clientDocument,
@@ -72,19 +88,40 @@ function standardizeImportedProcess(record, workspace = data) {
     currentClient.discountEligible = discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
     data.clients.push(currentClient);
   }
-  const number = valueOf(record, "number", "numero processo", "processo").replace(/\D/g, "");
-  const existing = number && data.processes.find(item => item.number.replace(/\D/g, "") === number);
+  // Atualizações parciais não apagam dados ausentes ou vazios no arquivo.
+  const optional = (field, fallback, ...aliases) => {
+    const value = valueOf(record, field, ...aliases);
+    return value !== undefined && value !== null && value !== "" && !(typeof value === "string" && !value.trim()) ? value : (existing?.[field] ?? fallback);
+  };
   const process = {
     id: existing?.id || crypto.randomUUID(), brand, clientId: currentClient.id, number,
     classes: Array.isArray(record.classlist) ? record.classlist.join(", ") : classes,
-    flowStage: valueOf(record, "flowstage", "etapa") || "Exame", filingDate: valueOf(record, "filingdate", "data deposito", "data de deposito"),
-    presentation: valueOf(record, "presentation", "apresentacao") || "Nominativa", status: valueOf(record, "status") || "Em exame",
-    owner: valueOf(record, "owner", "responsavel processo") || "", nextAction: valueOf(record, "nextaction", "proxima acao") || "Conferir situação no INPI",
-    legalDeadline: valueOf(record, "legaldeadline", "prazo legal"), internalDeadline: valueOf(record, "internaldeadline", "prazo interno"),
-    lastRpi: valueOf(record, "lastrpi", "ultima rpi"), lastDispatchCode: valueOf(record, "lastdispatchcode", "codigo despacho"), lastDispatchName: valueOf(record, "lastdispatchname", "nome despacho"), lastPublicationDate: valueOf(record, "lastpublicationdate", "data publicacao"),
-    specificationType: valueOf(record, "specificationtype", "tipo especificacao"),
-    nature: valueOf(record, "nature", "natureza"), specification: valueOf(record, "specification", "especificacao", "produtos servicos"), salesChannels: valueOf(record, "saleschannels", "canais venda"), geographicScope: valueOf(record, "geographicscope", "area atuacao"), logoReference: valueOf(record, "logoreference", "logo arquivo"), priorRisk: valueOf(record, "priorrisk", "risco anterioridade") || "Não avaliado", notes: valueOf(record, "notes", "observacoes")
+    flowStage: optional("flowStage", "Exame", "etapa"),
+    filingDate: optional("filingDate", "", "data deposito", "data de deposito"),
+    presentation: optional("presentation", "Nominativa", "apresentacao"),
+    status: optional("status", "Em exame"),
+    owner: optional("owner", "", "responsavel processo"),
+    nextAction: optional("nextAction", "Conferir situação no INPI", "proxima acao"),
+    legalDeadline: optional("legalDeadline", "", "prazo legal"),
+    internalDeadline: optional("internalDeadline", "", "prazo interno"),
+    lastRpi: optional("lastRpi", "", "ultima rpi"),
+    lastDispatchCode: optional("lastDispatchCode", "", "codigo despacho"),
+    lastDispatchName: optional("lastDispatchName", "", "nome despacho"),
+    lastPublicationDate: optional("lastPublicationDate", "", "data publicacao"),
+    specificationType: optional("specificationType", "", "tipo especificacao"),
+    nature: optional("nature", "", "natureza"),
+    specification: optional("specification", "", "especificacao", "produtos servicos"),
+    salesChannels: optional("salesChannels", "", "canais venda"),
+    geographicScope: optional("geographicScope", "", "area atuacao"),
+    logoReference: optional("logoReference", "", "logo arquivo"),
+    priorRisk: optional("priorRisk", "Não avaliado", "risco anterioridade"),
+    notes: optional("notes", "", "observacoes")
   };
+  const dateFields = { filingDate: "data de depósito", lastPublicationDate: "data da última publicação", legalDeadline: "prazo legal", internalDeadline: "prazo interno" };
+  for (const [field, label] of Object.entries(dateFields)) {
+    const value = process[field];
+    if (value !== undefined && value !== null && value !== "" && !isIsoDate(value)) throw new Error(`Data inválida em ${label} do processo ${number || brand}. Use AAAA-MM-DD.`);
+  }
   if (existing) Object.assign(existing, process); else data.processes.unshift(process);
 }
 

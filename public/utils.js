@@ -80,6 +80,12 @@ function validateJsonPayload(text) {
   }
 }
 
+function isIsoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function validateMonitorReport(text) {
   if (typeof text !== "string" || text.length > 5242880) throw new Error("Relatório inválido ou maior que 5 MB.");
   let parsed;
@@ -89,11 +95,15 @@ function validateMonitorReport(text) {
     throw new Error("JSON inválido: formato incorreto.");
   }
   if (!parsed || typeof parsed !== "object") throw new Error("Relatório inválido: objeto esperado.");
-  if (!parsed.rpi || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.publicationDate || "") || Number.isNaN(Date.parse(parsed.publicationDate))) throw new Error("Relatório sem edição ou data de publicação válida.");
+  if (!parsed.rpi || !isIsoDate(parsed.publicationDate)) throw new Error("Relatório sem edição ou data de publicação válida.");
   if (!Array.isArray(parsed.movements)) throw new Error("Relatório inválido: campo 'movements' ausente ou inválido.");
   if (parsed.movements.length > 2000) throw new Error("Relatório com mais de 2000 movimentos.");
   for (const movement of parsed.movements) {
-    if (!movement || typeof movement !== "object") throw new Error("Relatório inválido: movimento inválido.");
+    if (!movement || typeof movement !== "object" || Array.isArray(movement)) throw new Error("Relatório inválido: movimento inválido.");
+    for (const field of ["publicationDate", "legalDeadline", "internalDeadline"]) {
+      const value = movement[field];
+      if (value !== undefined && value !== null && value !== "" && !isIsoDate(value)) throw new Error(`Relatório inválido: data inválida em ${field}. Use AAAA-MM-DD.`);
+    }
     if (movement.processNumber && !/^\d+$/.test(String(movement.processNumber))) {
       throw new Error("Relatório inválido: número de processo contém caracteres não numéricos.");
     }
@@ -137,4 +147,4 @@ function downloadJson(payload, fileName) {
   URL.revokeObjectURL(url);
 }
 
-export { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeXmlText, validateJsonPayload, validateMonitorReport, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, flowStageByStatus, legacyDiscountCategory };
+export { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, flowStageByStatus, legacyDiscountCategory };

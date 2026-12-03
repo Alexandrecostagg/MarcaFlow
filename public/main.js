@@ -124,6 +124,7 @@ function updateCloudUi() {
   const retryButton = document.getElementById("retry-sync");
   retryButton.hidden = (!cloudUser && status !== "unsaved") || ["loading", "saving"].includes(status);
   retryButton.textContent = status === "unsaved" ? "Tentar salvar novamente" : "Tentar sincronizar";
+  retryButton.setAttribute("aria-label", retryButton.textContent);
   document.getElementById("legacy-data-notice").hidden = !localStorage.getItem("marcaflow-v1");
   const drafts = workspaceSession.pendingDrafts();
   document.getElementById("pending-drafts-notice").hidden = drafts.length === 0;
@@ -790,50 +791,50 @@ document.getElementById("export-pending-draft").addEventListener("click", () => 
   const draft = workspaceSession.pendingDrafts().find(item => item.id === id);
   if (draft) downloadJson({ format: "marcaflow-backup", version: 2, workspace: draft.payload }, `marcaflow-rascunho-${iso()}.json`);
 });
-document.getElementById("rpi-file-input").addEventListener("change", async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try { importRpiXml(await file.text(), file.name); }
-  catch (error) { alert(`Não foi possível importar: ${error.message}`); }
-  event.target.value = "";
-});
-document.getElementById("monitor-report-input").addEventListener("change", async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try { importMonitorReportJson(await file.text(), file.name); }
-  catch (error) { alert(`Não foi possível importar o relatório: ${error.message}`); }
-  event.target.value = "";
-});
-document.getElementById("portfolio-import-input").addEventListener("change", async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try { importPortfolio(await file.text(), file.name); }
-  catch (error) { alert(`Não foi possível importar a carteira: ${error.message}`); }
-  event.target.value = "";
-});
+// Uma leitura iniciada em outra sessão ou substituída por nova seleção não altera a carteira.
+function bindWorkspaceImport(id, importFile, errorMessage) {
+  const input = document.getElementById(id);
+  let selection = 0;
+  input.addEventListener("change", async () => {
+    const selected = ++selection;
+    const file = input.files[0];
+    if (!file) return;
+    const version = workspaceSession.sessionVersion;
+    const sessionChanged = () => version !== workspaceSession.sessionVersion || !workspaceSession.ready;
+    const notifySessionChange = () => alert("A sessão da conta mudou durante a leitura. Selecione o arquivo novamente na conta correta.");
+    try {
+      const text = await file.text();
+      if (selected !== selection) return;
+      if (sessionChanged()) { notifySessionChange(); return; }
+      importFile(text, file.name);
+    } catch (error) {
+      if (selected !== selection) return;
+      if (sessionChanged()) notifySessionChange();
+      else alert(`${errorMessage}: ${error.message}`);
+    } finally {
+      if (selected === selection) input.value = "";
+    }
+  });
+}
+
+bindWorkspaceImport("rpi-file-input", importRpiXml, "Não foi possível importar");
+bindWorkspaceImport("monitor-report-input", importMonitorReportJson, "Não foi possível importar o relatório");
+bindWorkspaceImport("portfolio-import-input", importPortfolio, "Não foi possível importar a carteira");
+
 document.getElementById("export-data").addEventListener("click", () => {
   Backup.exportWorkspace();
 });
 document.getElementById("restore-data").addEventListener("click", () => document.getElementById("backup-restore-input").click());
-document.getElementById("backup-restore-input").addEventListener("change", async event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    const restored = await Backup.importWorkspace(await file.text());
-    if (!restored) return;
-    alert("Backup restaurado com sucesso.");
-    render();
-  } catch (error) {
-    alert(`Não foi possível restaurar: ${error.message}`);
-  }
-  event.target.value = "";
-});
+bindWorkspaceImport("backup-restore-input", text => {
+  if (!Backup.importWorkspace(text)) return;
+  alert("Backup restaurado com sucesso.");
+  render();
+}, "Não foi possível restaurar");
+
 document.getElementById("process-form").addEventListener("submit", guardWorkspaceAction(event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.currentTarget));
   values.flowStage ||= flowStageByStatus[values.status] || "Busca prévia";
-  values.lastDispatchName = "";
-  values.lastPublicationDate = "";
   if (editingProcessId) {
     const target = data.processes.find(p => p.id === editingProcessId);
     if (target) {
@@ -848,7 +849,7 @@ document.getElementById("process-form").addEventListener("submit", guardWorkspac
     }
   }
   editingProcessId = crypto.randomUUID();
-  data.processes.unshift({ id: editingProcessId, ...values });
+  data.processes.unshift({ id: editingProcessId, lastDispatchName: "", lastPublicationDate: "", ...values });
   listPages.clients = listPages.processes = 1;
   Object.assign(processFilters, { status: "", stage: "", className: "" });
   query = "";

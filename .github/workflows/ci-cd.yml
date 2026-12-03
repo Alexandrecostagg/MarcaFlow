@@ -28,6 +28,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run test:toolchain
       - run: npm run check
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
       - uses: actions/upload-artifact@v4
