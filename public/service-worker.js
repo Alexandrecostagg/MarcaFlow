@@ -1,4 +1,4 @@
-const CACHE_NAME = "marcaflow-v20";
+const CACHE_NAME = "marcaflow-v21";
 const V = "2026.12.01";
 const STATIC_ASSETS = [
   "./",

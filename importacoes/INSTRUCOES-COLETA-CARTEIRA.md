@@ -17,7 +17,7 @@ Para uma carteira operacional completa, colete também:
 - Situação processual: `etapa`, `status`, `data_deposito`, `ultima_rpi`, despacho, publicação, próxima ação e os dois prazos.
 - Análise: `risco_anterioridade` e `observacoes`, inclusive marcas semelhantes, oposição, exigência e documentos pendentes.
 
-Use datas no formato `AAAA-MM-DD`. Para cada prazo, registre `prazo_legal` (data oficial) e `prazo_interno` (em regra, pelo menos cinco dias antes; para prazo legal de cinco dias, um dia antes).
+Use datas no formato `AAAA-MM-DD`. Datas de depósito, última publicação e prazos devem existir no calendário: por exemplo, `2028-02-29` é aceito e `2026-02-30` é rejeitado. Uma data inválida interrompe a importação inteira antes de alterar a carteira. Em atualizações JSON, valores nulos e vazios preservam as datas já cadastradas. Para cada prazo, registre `prazo_legal` (data oficial) e `prazo_interno` (em regra, pelo menos cinco dias antes; para prazo legal de cinco dias, um dia antes).
 
 Não preencha uma linha de processo ainda inexistente no INPI com número fictício. Processos sem número ficam organizados no painel, mas não são exportados para o monitor da RPI.
 

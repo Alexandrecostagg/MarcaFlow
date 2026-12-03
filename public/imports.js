@@ -1,6 +1,6 @@
 import { data, client, processById, save, setData, ensureCollections, workspaceSession } from "./store.js?v=2026.12.01";
 import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
-import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.12.01";
+import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate } from "./utils.js?v=2026.12.01";
 import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
 import { openModal, closeModal } from "./utils.js?v=2026.12.01";
 
@@ -91,7 +91,7 @@ function standardizeImportedProcess(record, workspace = data) {
   // Atualizações parciais não apagam dados ausentes ou vazios no arquivo.
   const optional = (field, fallback, ...aliases) => {
     const value = valueOf(record, field, ...aliases);
-    return value !== "" && !(typeof value === "string" && !value.trim()) ? value : (existing?.[field] ?? fallback);
+    return value !== undefined && value !== null && value !== "" && !(typeof value === "string" && !value.trim()) ? value : (existing?.[field] ?? fallback);
   };
   const process = {
     id: existing?.id || crypto.randomUUID(), brand, clientId: currentClient.id, number,
@@ -117,6 +117,11 @@ function standardizeImportedProcess(record, workspace = data) {
     priorRisk: optional("priorRisk", "Não avaliado", "risco anterioridade"),
     notes: optional("notes", "", "observacoes")
   };
+  const dateFields = { filingDate: "data de depósito", lastPublicationDate: "data da última publicação", legalDeadline: "prazo legal", internalDeadline: "prazo interno" };
+  for (const [field, label] of Object.entries(dateFields)) {
+    const value = process[field];
+    if (value !== undefined && value !== null && value !== "" && !isIsoDate(value)) throw new Error(`Data inválida em ${label} do processo ${number || brand}. Use AAAA-MM-DD.`);
+  }
   if (existing) Object.assign(existing, process); else data.processes.unshift(process);
 }
 

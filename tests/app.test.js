@@ -265,6 +265,49 @@ test('número de processo malformado em JSON rejeita o lote sem aplicar a linha 
   }
 });
 
+for (const field of ['filingDate', 'legalDeadline', 'internalDeadline', 'lastPublicationDate']) {
+  test(`carteira JSON rejeita ${field} inválido antes de alterar dados ou cache`, t => {
+    const previous = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+    t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+    const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+    for (const invalid of ['2026-02-30', '2026-13-01', '03/12/2026', 'data-invalida', {}, true, 20261203]) {
+      const record = { number: process.number, brand: 'NÃO APLICAR', client: owner.name, classes: '35', [field]: invalid };
+      assert.throws(() => imports.importPortfolio(JSON.stringify([record]), 'data-invalida.json'), /Data inválida/i);
+      assert.deepEqual(store.data, previous); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+    }
+  });
+}
+
+test('CSV com data inválida rejeita todas as linhas do lote', t => {
+  const previous = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  for (const column of ['data_deposito', 'prazo_legal', 'prazo_interno', 'data_publicacao']) {
+    const csv = `numero_processo;marca;titular;classes;${column}\n999999987;LINHA VALIDA;Titular data sintética;35;2026-12-03\n999999988;LINHA INVALIDA;Titular data sintética;35;2026-02-30`;
+    assert.throws(() => imports.importPortfolio(csv, 'lote-data-invalida.csv'), /Data inválida/i);
+    assert.deepEqual(store.data, previous); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+test('carteira aceita datas válidas de ano bissexto em todos os campos', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const record = { number: '999999986', brand: 'MARCA BISSEXTA', client: 'Titular data sintética', classes: '35', filingDate: '2028-02-29', lastPublicationDate: '2028-02-29', legalDeadline: '2028-02-29', internalDeadline: '2028-02-29' };
+  imports.importPortfolio(JSON.stringify([record]), 'data-valida.json');
+  const saved = store.load().processes.find(item => item.number === record.number);
+  for (const field of ['filingDate', 'lastPublicationDate', 'legalDeadline', 'internalDeadline']) assert.equal(saved[field], record[field]);
+});
+
+test('datas nulas ou vazias no JSON não apagam datas existentes do processo', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0], owner = store.data.clients.find(item => item.id === process.clientId);
+  const dates = { filingDate: '2026-01-10', lastPublicationDate: '2026-12-02', legalDeadline: '2027-01-10', internalDeadline: '2027-01-05' };
+  Object.assign(process, dates); store.save();
+  imports.importPortfolio(JSON.stringify([{ number: process.number, brand: process.brand, client: owner.name, classes: process.classes, filingDate: null, lastPublicationDate: '', legalDeadline: null, internalDeadline: '' }]), 'datas-vazias.json');
+  const saved = store.load().processes.find(item => item.id === process.id);
+  for (const [field, value] of Object.entries(dates)) assert.equal(saved[field], value);
+});
+
 function useSameNameClients(t) {
   const previous = structuredClone(store.data);
   t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
