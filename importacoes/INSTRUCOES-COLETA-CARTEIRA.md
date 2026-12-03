@@ -30,3 +30,9 @@ O painel usa taxa integral enquanto o enquadramento estiver pendente. Para os gr
 Quando o número do processo já está cadastrado, a importação atualiza esse mesmo registro. Campos opcionais ausentes ou vazios preservam os valores existentes, incluindo status, prazos, observações e última publicação RPI. Campos preenchidos no arquivo substituem os correspondentes no cadastro. Para apagar um campo, use a edição do processo no painel.
 
 Mantenha o número do processo ao reimportar para permitir essa identificação. Registros sem número são tratados como novos; não é seguro identificá-los somente pelo nome da marca. Faça uma exportação antes de atualizar dados em lote.
+
+## Titulares com o mesmo nome
+
+Se CPF/CNPJ estiver preenchido, ele identifica o cliente antes do nome; diferenças de pontuação não criam outro titular. Documento sem correspondência cria um novo cliente, mesmo que o nome coincida com outro cadastro. Se houver dois clientes com o mesmo documento, revise os cadastros antes de importar.
+
+Sem documento, o nome só é usado quando identifica um único cliente. Em uma reimportação de processo já identificado pelo número, o vínculo existente é mantido se o cliente também corresponder ao nome informado. Outros casos de nomes repetidos interrompem o lote para pedir CPF/CNPJ, sem aplicar parte das linhas. Use documentos em formato de texto para preservar zeros à esquerda. A identificação por documento não verifica a autenticidade nem os dígitos verificadores.

@@ -57,8 +57,24 @@ function standardizeImportedProcess(record, workspace = data) {
   const brand = valueOf(record, "brand", "marca");
   const classes = valueOf(record, "classes", "classes nice", "classe", "classlist");
   if (!brand || !clientName || !classes) throw new Error("Cada linha precisa informar marca, titular/cliente e classes.");
+  const rawNumber = valueOf(record, "number", "numero processo", "processo");
+  if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
+  const number = String(rawNumber).replace(/\D/g, "");
+  const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);
   const clientDocument = valueOf(record, "clientdocument", "cpf cnpj", "documento", "cpf/cnpj");
-  let currentClient = data.clients.find(item => normalizeKey(item.name) === normalizeKey(clientName) || (clientDocument && item.document === clientDocument));
+  if (typeof clientDocument !== "string" && (typeof clientDocument !== "number" || !Number.isSafeInteger(clientDocument) || clientDocument < 0)) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const documentKey = normalizeKey(clientDocument);
+  if (String(clientDocument).trim() && !documentKey) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const names = data.clients.filter(item => normalizeKey(item.name) === normalizeKey(clientName));
+  let currentClient;
+  if (documentKey) {
+    const matches = data.clients.filter(item => normalizeKey(item.document) === documentKey);
+    if (matches.length > 1) throw new Error("Há clientes com o mesmo documento. Revise os cadastros antes de importar.");
+    currentClient = matches[0];
+  } else if (names.length > 1) {
+    currentClient = names.find(item => item.id === existing?.clientId);
+    if (!currentClient) throw new Error("Titular ambíguo: há clientes com o mesmo nome. Informe CPF/CNPJ para identificar o titular.");
+  } else currentClient = names[0];
   if (!currentClient) {
     currentClient = {
       id: crypto.randomUUID(), name: clientName, document: clientDocument,
@@ -72,10 +88,6 @@ function standardizeImportedProcess(record, workspace = data) {
     currentClient.discountEligible = discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
     data.clients.push(currentClient);
   }
-  const rawNumber = valueOf(record, "number", "numero processo", "processo");
-  if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
-  const number = String(rawNumber).replace(/\D/g, "");
-  const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);
   // Atualizações parciais não apagam dados ausentes ou vazios no arquivo.
   const optional = (field, fallback, ...aliases) => {
     const value = valueOf(record, field, ...aliases);

@@ -265,6 +265,67 @@ test('número de processo malformado em JSON rejeita o lote sem aplicar a linha 
   }
 });
 
+function useSameNameClients(t) {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  store.setData({ ...previous, clients: [
+    { id: 'same-name-1', name: 'Titular sintético igual', document: '000.000.000-01' },
+    { id: 'same-name-2', name: 'Titular sintético igual', document: '000.000.000-02' }
+  ], processes: [{ id: 'known-owner-process', number: '999999990', brand: 'MARCA EXISTENTE', classes: '35', clientId: 'same-name-2' }] });
+  store.save();
+}
+
+test('documento prevalece sobre nome igual e aceita diferenças de pontuação', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes;cpf_cnpj\n999999991;MARCA DOCUMENTO;Titular sintético igual;35;00000000002', 'documento.csv');
+  assert.equal(store.load().processes.find(item => item.number === '999999991').clientId, 'same-name-2');
+  assert.equal(store.load().clients.length, 2);
+  assert.equal(buildPortalPayload(store.data, 'same-name-1').processes.length, 0);
+  assert.ok(buildPortalPayload(store.data, 'same-name-2').processes.some(item => item.brand === 'MARCA DOCUMENTO'));
+});
+
+test('documento diferente cria outro cliente mesmo quando o nome coincide', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes;cpf_cnpj\n999999992;NOVO TITULAR;Titular sintético igual;35;00000000003', 'novo-documento.csv');
+  const owner = store.load().clients.find(item => item.document === '00000000003');
+  assert.ok(owner); assert.equal(store.load().clients.length, 3);
+  assert.equal(store.load().processes.find(item => item.number === '999999992').clientId, owner.id);
+  assert.equal(store.load().clients.find(item => item.id === 'same-name-1').document, '000.000.000-01');
+});
+
+test('nome ambíguo sem documento rejeita o lote sem aplicar a linha anterior', t => {
+  useSameNameClients(t);
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  const csv = 'numero_processo;marca;titular;classes\n999999993;VALIDA;Outro titular sintético;35\n999999994;AMBIGUA;Titular sintético igual;35';
+  assert.throws(() => imports.importPortfolio(csv, 'ambiguo.csv'), /ambíguo|CPF.*CNPJ/i);
+  assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+});
+
+test('reimportação sem documento mantém o cliente conhecido entre titulares de mesmo nome', t => {
+  useSameNameClients(t);
+  imports.importPortfolio('numero_processo;marca;titular;classes\n999999990;MARCA REVISADA;Titular sintético igual;42', 'vinculo.csv');
+  assert.equal(store.load().processes[0].clientId, 'same-name-2');
+  assert.equal(store.load().processes[0].brand, 'MARCA REVISADA'); assert.equal(store.load().clients.length, 2);
+});
+
+test('documento duplicado em dois clientes exige revisão em vez de escolher o primeiro', t => {
+  useSameNameClients(t); store.data.clients[1].document = '00000000001'; store.save();
+  const before = structuredClone(store.data);
+  const csv = 'numero_processo;marca;titular;classes;cpf_cnpj\n999999995;DOCUMENTO DUPLICADO;Titular sintético igual;35;000.000.000-01';
+  assert.throws(() => imports.importPortfolio(csv, 'duplicado.csv'), /mesmo documento|duplicado/i);
+  assert.deepEqual(store.data, before);
+});
+
+test('documento de titular malformado rejeita o lote sem alterações parciais', t => {
+  useSameNameClients(t);
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const clientDocument of [null, {}, [123], -1, 0.5, 1e30, '...']) {
+    const records = [{ number: '999999996', brand: 'LINHA VALIDA', client: 'Outro titular', classes: '35' }, { number: '999999997', brand: 'LINHA INVALIDA', client: 'Titular sintético igual', classes: '35', clientDocument }];
+    assert.throws(() => imports.importPortfolio(JSON.stringify(records), 'documento-invalido.json'), /Documento do titular inválido/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
 test('editar processo mantém a última publicação e impede regressão por RPI antiga', t => {
   const previous = structuredClone(store.data);
   t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
