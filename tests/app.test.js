@@ -356,6 +356,47 @@ test('editar processo mantém a última publicação e impede regressão por RPI
   assert.ok(store.load().movements.some(item => item.dispatchCode === 'QA-XML-ANTIGO'));
 });
 
+test('relatório RPI rejeita datas de publicação impossíveis sem alterar a carteira', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const publicationDate of ['2026-02-30', '2025-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '2026-01-00']) {
+    assert.throws(() => imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-DATA', publicationDate, movements: [] }), 'data-invalida.json'), /data de publicação válida/i);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
+for (const field of ['publicationDate', 'legalDeadline', 'internalDeadline']) {
+  test(`data inválida em ${field} rejeita todas as movimentações antes de alterar o processo`, () => {
+    const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+    const number = store.data.processes[0].number;
+    for (const invalid of ['2026-02-30', '2026-13-01', 'data-invalida', [], false, 0]) {
+      const report = { rpi: 'QA-DATA-MOVIMENTO', publicationDate: '2026-12-03', movements: [
+        { processNumber: number, dispatchCode: 'VALIDO', status: 'Deferido' },
+        { processNumber: number, dispatchCode: 'INVALIDO', status: 'Indeferido', [field]: invalid }
+      ] };
+      assert.throws(() => imports.importMonitorReportJson(JSON.stringify(report), 'movimento-invalido.json'), /data inválida/i);
+      assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+    }
+  });
+}
+
+test('relatório RPI aceita ano bissexto e datas opcionais vazias sem perder a publicação', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); resetListFilters(); });
+  const process = store.data.processes[0];
+  imports.importMonitorReportJson(JSON.stringify({ rpi: 'QA-BISSEXTO', publicationDate: '2028-02-29', movements: [
+    { processNumber: process.number, dispatchCode: 'QA-LEAP', status: 'Registrado', publicationDate: '', legalDeadline: null, internalDeadline: '' }
+  ] }), 'bissexto.json');
+  assert.equal(store.load().processes.find(item => item.id === process.id).lastPublicationDate, '2028-02-29');
+});
+
+test('XML rejeita data impossível ou inválida antes de registrar a importação', () => {
+  const before = structuredClone(store.data), cached = localStorage.getItem(store.workspaceKey(null));
+  for (const date of ['30/02/2026', '31/04/2026', '29/02/2025', '2026-13-01', 'data-invalida']) {
+    assert.throws(() => imports.importRpiXml(`<revista numero="QA-DATA-XML" data="${date}"></revista>`, 'data-invalida.xml'), /Data de publicação inválida/);
+    assert.deepEqual(store.data, before); assert.equal(localStorage.getItem(store.workspaceKey(null)), cached);
+  }
+});
+
 test('publicação antiga não regride status recente e XML sem data é rejeitado', () => {
   const process = store.data.processes[0];
   process.lastPublicationDate = '2026-12-01'; process.status = 'Registrado';
