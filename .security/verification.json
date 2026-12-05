@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "controls": {
+    "access": {
+      "status": "pending"
+    },
+    "admin": {
+      "status": "pending"
+    },
+    "sessions": {
+      "status": "pending"
+    },
+    "abuse": {
+      "status": "pending"
+    },
+    "payments": {
+      "status": "pending"
+    },
+    "replay": {
+      "status": "pending"
+    },
+    "lifecycle": {
+      "status": "pending"
+    },
+    "secrets": {
+      "status": "pending"
+    },
+    "data": {
+      "status": "pending"
+    },
+    "injection": {
+      "status": "pending"
+    },
+    "uploads": {
+      "status": "pending"
+    },
+    "requests": {
+      "status": "pending"
+    },
+    "ai": {
+      "status": "pending"
+    },
+    "dependencies": {
+      "status": "pending"
+    },
+    "transport": {
+      "status": "pending"
+    },
+    "configuration": {
+      "status": "pending"
+    },
+    "email": {
+      "status": "pending"
+    },
+    "privacy": {
+      "status": "pending"
+    },
+    "backup": {
+      "status": "pending"
+    },
+    "incidents": {
+      "status": "pending"
+    },
+    "release": {
+      "status": "pending"
+    }
+  }
+}
