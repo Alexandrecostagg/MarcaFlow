@@ -53,7 +53,7 @@ test.after(async () => {
   if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   if (root) {
     // Excluir somente o diretório temporário criado por esta suíte.
-    assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir()));
+    assert.equal(await fs.realpath(path.dirname(root)), await fs.realpath(os.tmpdir()));
     assert.ok(path.basename(root).startsWith('marcaflow-toolchain-'));
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -105,7 +105,7 @@ test('Firebase CLI continua empacotando arquivos com tar corrigido e mantém RE2
     await tar.extract({ cwd: destination, file: packaged });
     assert.equal(await fs.readFile(path.join(destination, 'index.html'), 'utf8'), '<p>Fixture sintética</p>');
   } finally {
-    assert.equal(path.dirname(path.resolve(packaged)), path.resolve(os.tmpdir()));
+    assert.equal(await fs.realpath(path.dirname(packaged)), await fs.realpath(os.tmpdir()));
     assert.ok(path.basename(packaged).startsWith('marcaflow-toolchain-test-'));
     await fs.unlink(packaged);
   }
