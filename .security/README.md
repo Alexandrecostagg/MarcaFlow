@@ -18,3 +18,7 @@ O monitor lê JSON e status do GitHub, sem executar código deste projeto. Novos
 Priorize Firebase Rules, isolamento de dados de clientes, anexos e fluxos de cadastro.
 
 Roteiro completo: https://github.com/Alexandrecostagg/security-watch/blob/main/docs/security-baseline.md
+
+## Adoção na branch principal
+
+Submeter estes três arquivos ao PR e aos checks obrigatórios existentes. Não reduzir a proteção da main. O manifesto permanece pendente até registrar evidências dos controles.
