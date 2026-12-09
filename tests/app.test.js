@@ -20,6 +20,8 @@ const imports = await import('../public/imports.js?v=2026.12.01');
 const { calculateGRUForRegistration } = await import('../public/gru.js?v=2026.12.01');
 const { buildPortalPayload, createPortalToken, portalId } = await import('../public/portal.js?v=2026.12.01');
 const { generateClientLink } = await import('../public/client-dashboard.js?v=2026.12.01');
+const { agentProcessPayload } = await import('../public/agent.js?v=2026.12.01');
+const { analyzeAllAgainstTarget, renderAnteriorityReport } = await import('../public/antteriority.js?v=2026.12.01');
 const click = selector => document.querySelector(selector).click();
 const submit = form => form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
 function fill(form, values) { for (const [name, value] of Object.entries(values)) form.elements[name].value = value; }
@@ -62,7 +64,11 @@ test('cadastro e edição de cliente/processo persistem no workspace local', () 
 
 test('anterioridade e busca na carteira submetem sem navegação nem erros', async () => {
   click('[data-view="antteriority"]'); const form = document.getElementById('antteriority-form'); fill(form, { brand: 'TESTE', classes: '35' });
-  assert.equal(submit(form), false); assert.match(document.getElementById('antteriority-result').textContent, /Análise de Anterioridade/);
+  assert.equal(submit(form), false);
+  const anteriorityText = document.getElementById('antteriority-result').textContent;
+  assert.match(anteriorityText, /Análise de Anterioridade/);
+  assert.match(anteriorityText, /Triagem heurística/);
+  assert.equal(anteriorityText.includes('undefined'), false);
   click('[data-view="search"]'); const search = document.getElementById('automated-search-form'); fill(search, { brand: 'TESTE', classes: '35' }); submit(search);
   await new Promise(resolve => setImmediate(resolve)); assert.match(document.getElementById('automated-search-result').textContent, /TESTE EDITADO/);
 });
@@ -688,4 +694,16 @@ test('trocar de conta e sair limpa a memória e os formulários', async () => {
   assert.equal(document.getElementById('client-form').elements.name.value, '');
   await change('A'); assert.equal(store.data.clients[0].id, 'somenteA');
   await change(null); assert.equal(store.data.clients[0].id === 'somenteA', false);
+});
+
+test('agentProcessPayload preserva n/r e relatório de anterioridade trata carteira vazia', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); });
+  store.setData({ processes: [{ id: 'p-nr', brand: 'AURORA NORTE', nextAction: 'Renovar\n<b>prazo</b>\u0000' }] });
+  const payload = agentProcessPayload('p-nr');
+  assert.equal(payload.brand, 'AURORA NORTE');
+  assert.equal(payload.nextAction, 'Renovar prazo');
+  const emptyReport = renderAnteriorityReport(analyzeAllAgainstTarget('NOVA', ['35']));
+  assert.match(emptyReport, /badge gray/);
+  assert.equal(emptyReport.includes('undefined'), false);
 });

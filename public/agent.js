@@ -2,7 +2,7 @@ import { formatMoney, formatDate } from "./business.js?v=2026.12.01";
 import { escapeHtml } from "./utils.js?v=2026.12.01";
 import { recommendedClasses, calculateEstimate, suggestedDiscountCategory, discountAssessment, discountCategoryOptions, discountStatusBadge, availabilityRisk, parseClasses } from "./business.js?v=2026.12.01";
 import { data, client } from "./store.js?v=2026.12.01";
-import { openModal, closeModal, guardWorkspaceAction, stageFormRecord } from "./utils.js?v=2026.12.01";
+import { openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeAgentInput } from "./utils.js?v=2026.12.01";
 
 function tokenize(text) {
   return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(token => token.length > 2);
@@ -73,7 +73,7 @@ function agentProcessPayload(id) {
   const safe = {};
   for (const [key, value] of Object.entries(item)) {
     if (typeof value === "string") {
-      safe[key] = value.slice(0, 500).replace(/<[^>]*>/g, "").replace(/[`\\"'\\n\\r]/g, "");
+      safe[key] = sanitizeAgentInput(value.slice(0, 500).replace(/<[^>]*>/g, ""));
     } else {
       safe[key] = value;
     }

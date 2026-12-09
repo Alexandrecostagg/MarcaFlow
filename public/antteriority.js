@@ -230,14 +230,19 @@ function analyzeAllAgainstTarget(targetBrand, targetClasses, processId = null) {
   const maxRisk = candidates.reduce((max, c) => c.totalRisk > max ? c.totalRisk : max, 0);
   const overallRisk = maxRisk >= 0.7 ? "Alto" : maxRisk >= 0.4 ? "Médio" : "Baixo";
   
-  return { risk: overallRisk, candidates, totalChecked: candidates.length };
+  return {
+    risk: overallRisk,
+    candidates,
+    totalChecked: candidates.length,
+    message: "Triagem heurística baseada apenas nos processos da carteira atual. Confirme a disponibilidade na base oficial do INPI antes do depósito."
+  };
 }
 
 /**
  * Renderiza relatório de análise de anterioridade
  */
 function renderAnteriorityReport(analysis) {
-  const tone = { Alto: "red", Médio: "amber", Baixo: "green" };
+  const tone = { Alto: "red", Médio: "amber", Baixo: "green", "Não avaliado": "gray" };
   
   return `
     <div class="proposal-summary">
@@ -267,9 +272,7 @@ function renderAnteriorityReport(analysis) {
         </div>
       ` : ''}
       
-      <div class="notice quiet" style="margin-top: 15px;">
-        ${escapeHtml(analysis.message)}
-      </div>
+      ${analysis.message ? `<div class="notice quiet" style="margin-top: 15px;">${escapeHtml(analysis.message)}</div>` : ''}
     </div>
   `;
 }

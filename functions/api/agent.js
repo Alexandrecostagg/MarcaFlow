@@ -171,7 +171,8 @@ function sanitizeText(value) {
     .replace(/on\w+\s*=/gi, "")
     .replace(/data:text\/html/gi, "")
     .replace(/[`\\"']/g, "")
-    .replace(/\u0000-\u001F\u007F-\u009F/g, "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
     .trim();
 }
 
