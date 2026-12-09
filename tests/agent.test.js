@@ -12,12 +12,14 @@ function token(claims = {}, header = {}) {
 }
 const originalFetch = globalThis.fetch;
 test.after(() => { globalThis.fetch = originalFetch; });
-globalThis.fetch = async url => {
+let deepseekHandler = null;
+globalThis.fetch = async (url, init) => {
+  if (url === 'https://api.deepseek.com/chat/completions' && deepseekHandler) return deepseekHandler(init);
   assert.equal(url, 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
   return new Response(JSON.stringify({ keys: [jwk] }));
 };
-async function request(body, bearer = token(), headers = {}) {
-  return onRequestPost({ request: new Request('https://example.invalid/api/agent', { method: 'POST', headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers }, body }), env: {} });
+async function request(body, bearer = token(), headers = {}, env = {}) {
+  return onRequestPost({ request: new Request('https://example.invalid/api/agent', { method: 'POST', headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers }, body }), env });
 }
 test('agente exige assinatura válida, algoritmo permitido e datas numéricas', async () => {
   for (const bearer of ['', token({ exp: now - 1 }), token({ exp: null }), token({ iat: 'ontem' }), token({}, { alg: 'none' }), token({ aud: 'outro-projeto' })]) assert.equal((await request('{"question":"teste"}', bearer)).status, 401);
@@ -34,4 +36,27 @@ test('ausência de configuração de IA gera fallback explícito, sem chamar o p
   const response = await request('{"question":"Qual o próximo passo?"}');
   assert.equal(response.status, 503); assert.equal((await response.json()).fallback, true);
   assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+test('sanitização do agente preserva letras n e r e remove caracteres de controle', async t => {
+  let capturedBody = null;
+  deepseekHandler = async init => {
+    capturedBody = JSON.parse(init.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Resposta sintética' } }] }), { headers: { 'content-type': 'application/json' } });
+  };
+  t.after(() => { deepseekHandler = null; });
+  const response = await request(
+    JSON.stringify({
+      question: 'Como renovar marca nova?\nDetalhes\u0000\u007F',
+      process: { brand: 'AURORA NORTE\r\n', nextAction: 'Responder exigência' }
+    }),
+    token(),
+    {},
+    { DEEPSEEK_API_KEY: 'synthetic-key' }
+  );
+  assert.equal(response.status, 200);
+  const userMessage = capturedBody.messages[1].content;
+  assert.match(userMessage, /Como renovar marca nova\? Detalhes/);
+  assert.match(userMessage, /Marca: AURORA NORTE/);
+  assert.match(userMessage, /Proxima acao: Responder exigência/);
+  assert.equal(/[\u0000-\u001F\u007F]/.test(userMessage.replace(/\n/g, '')), false);
 });

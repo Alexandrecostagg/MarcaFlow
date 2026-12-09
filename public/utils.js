@@ -117,8 +117,9 @@ function sanitizeAgentInput(text) {
     .replace(/<\/?script\b/gi, "")
     .replace(/javascript:/gi, "")
     .replace(/on\w+\s*=/gi, "")
-    .replace(/[`\\"'\\n\\r]/g, "")
-    .replace(/\u0000-\u001F/g, "")
+    .replace(/[`\\"']/g, "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
     .trim();
 }
 
