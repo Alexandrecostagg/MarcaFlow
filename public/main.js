@@ -7,7 +7,7 @@ import { handleAutomatedSearch } from "./search.js?v=2026.12.01";
 import { bindAlertActions } from "./alerts.js?v=2026.12.01";
 import { calculateGRUForRegistration, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
 import { showPetitionForm } from "./petitions.js?v=2026.12.01";
-import { bindFinancialEvents } from "./financial.js?v=2026.12.01";
+import { addGRU, bindFinancialEvents } from "./financial.js?v=2026.12.01";
 import A11y from "./a11y.js?v=2026.12.01";
 import Analytics from "./analytics.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
@@ -55,6 +55,18 @@ function bindViewEvents() {
   document.querySelectorAll("[data-petition-type]").forEach(button => button.addEventListener("click", () => showPetitionForm(button.dataset.petitionType)));
   if (appState.view === "gru" && appState.currentGRUProcess) {
     const details = calculateGRUForRegistration(appState.currentGRUProcess);
+    document.getElementById("register-pending-gru")?.addEventListener("click", guardWorkspaceAction(() => {
+      if (details.error || !(details.total > 0) || !details.processId) return;
+      addGRU(details.processId, {
+        code: details.code,
+        description: `GRU - ${details.brand}${details.classes?.length ? ` (Classe ${details.classes.join(", ")})` : ""}`,
+        value: details.total,
+        status: "pending"
+      });
+      alert("GRU registrada como pendente no Financeiro. Informe a data de pagamento quando quitada.");
+      appState.view = "financial";
+      render();
+    }));
     document.getElementById("download-gru-pdf")?.addEventListener("click", () => handleDownloadGRUPDF(details));
     document.getElementById("copy-gru-details")?.addEventListener("click", () => handleCopyGRUDetails(details));
   }

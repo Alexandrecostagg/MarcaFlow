@@ -1,5 +1,6 @@
 const flowStageByStatus = {
   Preparação: "Busca prévia",
+  "Pagamento pendente": "Depósito",
   Protocolado: "Depósito",
   "Publicado na RPI": "Publicação",
   "Em exame": "Exame",

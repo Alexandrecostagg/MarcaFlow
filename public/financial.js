@@ -87,6 +87,7 @@ function addGRU(processId, details = {}, staged = () => {}) {
     code: details.code || "",
     description: details.description || "",
     value: positiveAmount(details.value),
+    dueDate: String(details.dueDate || "").trim(),
     paymentDate,
     receipt: details.receipt || "",
     status
@@ -241,7 +242,11 @@ function renderEntries() {
     const linkedProcess = hasProcess ? findProcessById(entry.processId) : null;
     const processNote = hasProcess ? `<br><span class="subtle">${escapeHtml(linkedProcess ? formatProcessOptionLabel(linkedProcess) : "Processo não identificado")}</span>` : "";
     const statusLabel = ({ paid: kind === "grus" ? "Paga" : "Pago", pending: "Pendente", cancelled: "Cancelado", overdue: "Vencido" })[entry.status] || "Registrado";
-    const paymentNote = kind === "grus" && entry.paymentDate ? `<br><span class="subtle">Pago em ${escapeHtml(entry.paymentDate)}</span>` : "";
+    const paymentNote = kind === "grus" && entry.paymentDate
+      ? `<br><span class="subtle">Pago em ${escapeHtml(entry.paymentDate)}</span>`
+      : kind === "grus" && entry.status === "pending" && entry.dueDate
+        ? `<br><span class="subtle">Vence em ${escapeHtml(entry.dueDate)}</span>`
+        : "";
     const markPaidBtn = kind === "grus" && entry.status === "pending" ? `<button type="button" class="secondary-button" data-gru-mark-paid="${escapeHtml(entry.id)}">Marcar como paga</button> ` : "";
     return `<tr><td>${title}</td><td>${escapeHtml(entry.description || entry.items?.map(item => item.description).join(", ") || entry.code || "—")}${processNote}</td><td>${formatMoney(entry.total ?? entry.value)}</td><td>${escapeHtml(statusLabel)}${paymentNote}</td><td>${markPaidBtn}<button type="button" class="secondary-button" data-financial-edit="${kind}:${escapeHtml(entry.id)}">Editar</button> <button type="button" class="secondary-button" data-financial-remove="${kind}:${escapeHtml(entry.id)}">Excluir</button></td></tr>`;
   }));
@@ -274,7 +279,7 @@ function showFinancialForm(kind, id, { markPaid = false } = {}) {
       ? '<label>Status<select name="status"><option value="pending">Pendente</option><option value="paid">Pago</option><option value="overdue">Vencido</option><option value="cancelled">Cancelado</option></select></label>'
       : "";
   const formArea = document.getElementById("financial-forms");
-  formArea.innerHTML = `<form id="financial-entry-form" class="panel dialog-form"><h3>${markPaid ? "Marcar GRU como paga" : `${current ? "Editar" : "Novo"} ${entryKinds[kind].toLowerCase()}`}</h3><div class="form-grid">${needsProcess || needsClient ? `<label>${needsProcess ? "Processo" : "Cliente"}<select required name="${needsProcess ? "processId" : "clientId"}">${options.join("")}</select></label>` : ""}<label>${detailedInvoice ? "Resumo dos itens" : "Descrição"}<input required name="description" maxlength="300"></label><label>${detailedInvoice ? "Total (R$)" : "Valor (R$)"}<input required name="value" type="number" min="0.01" max="999999999" step="0.01"></label><label>${isGru ? "Data de pagamento" : "Data"}<input ${isGru ? "" : "required "}name="date" type="date"></label>${statusSelectMarkup}${isGru ? '<label>Código da guia<input name="code" maxlength="40"></label><label>Referência do comprovante<input name="receipt" maxlength="300"></label>' : ""}</div>${invoiceItemsMarkup}<div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-financial">Cancelar</button><button type="submit" class="primary-button">${markPaid ? "Confirmar pagamento" : "Salvar lançamento"}</button></div></form>`;
+  formArea.innerHTML = `<form id="financial-entry-form" class="panel dialog-form"><h3>${markPaid ? "Marcar GRU como paga" : `${current ? "Editar" : "Novo"} ${entryKinds[kind].toLowerCase()}`}</h3><div class="form-grid">${needsProcess || needsClient ? `<label>${needsProcess ? "Processo" : "Cliente"}<select required name="${needsProcess ? "processId" : "clientId"}">${options.join("")}</select></label>` : ""}<label>${detailedInvoice ? "Resumo dos itens" : "Descrição"}<input required name="description" maxlength="300"></label><label>${detailedInvoice ? "Total (R$)" : "Valor (R$)"}<input required name="value" type="number" min="0.01" max="999999999" step="0.01"></label><label>${isGru ? "Data de pagamento" : "Data"}<input ${isGru ? "" : "required "}name="date" type="date"></label>${isGru ? '<label>Vencimento da guia<input name="dueDate" type="date"></label>' : ""}${statusSelectMarkup}${isGru ? '<label>Código da guia<input name="code" maxlength="40"></label><label>Referência do comprovante<input name="receipt" maxlength="300"></label>' : ""}</div>${invoiceItemsMarkup}<div class="dialog-actions"><button type="button" class="secondary-button" id="cancel-financial">Cancelar</button><button type="submit" class="primary-button">${markPaid ? "Confirmar pagamento" : "Salvar lançamento"}</button></div></form>`;
   const form = document.getElementById("financial-entry-form");
   const gruStatus = markPaid ? "paid" : (current ? (current.status || (current.paymentDate ? "paid" : "pending")) : "pending");
   const values = isGru
@@ -282,6 +287,7 @@ function showFinancialForm(kind, id, { markPaid = false } = {}) {
         processId: matchedProcess ? matchedProcess.id : "",
         description: current?.description || "",
         value: current?.value ?? "",
+        dueDate: current?.dueDate || "",
         date: current?.paymentDate || "",
         status: gruStatus,
         code: current?.code || "",
@@ -348,8 +354,8 @@ function showFinancialForm(kind, id, { markPaid = false } = {}) {
       }
       details.status = status;
       details.paymentDate = paymentDate;
+      details.dueDate = String(fields.dueDate || "").trim();
       delete details.date;
-      delete details.dueDate;
     }
     if (current) {
       Object.assign(current, details);

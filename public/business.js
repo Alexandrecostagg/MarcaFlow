@@ -73,7 +73,7 @@ function daysUntil(value) {
 function statusTone(status) {
   if (["Registrado", "Deferido"].includes(status)) return "green";
   if (["Protocolado", "Publicado na RPI", "Em exame"].includes(status)) return "blue";
-  if (["Com exigência", "Preparação"].includes(status)) return "amber";
+  if (["Com exigência", "Preparação", "Pagamento pendente"].includes(status)) return "amber";
   if (["Com oposição", "Indeferido"].includes(status)) return "red";
   return "gray";
 }

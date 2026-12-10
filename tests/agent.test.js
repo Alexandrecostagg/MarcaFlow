@@ -60,3 +60,9 @@ test('sanitização do agente preserva letras n e r e remove caracteres de contr
   assert.match(userMessage, /Proxima acao: Responder exigência/);
   assert.equal(/[\u0000-\u001F\u007F]/.test(userMessage.replace(/\n/g, '')), false);
 });
+test('base de conhecimento do agente recupera regras do ia-Marcas', async () => {
+  const response = await request(JSON.stringify({ question: 'Como funciona a GRU e processo por classe no ia-Marcas?' }));
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.ok(body.sources.some(source => source.id === 'inpi-ia-marcas-2026'));
+});

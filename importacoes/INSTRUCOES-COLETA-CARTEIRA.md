@@ -25,6 +25,14 @@ Antes de protocolar, decidir sobre riscos ou cumprir prazo, confirme a publicaç
 
 O painel usa taxa integral enquanto o enquadramento estiver pendente. Para os grupos com redução de 50%, a confirmação é feita no cadastro/e-INPI; para pessoa física hipossuficiente ou PcD, a estimativa de 100% fica restrita aos serviços de entrada elegíveis e exige conferência no INPI.
 
+## Pedidos do ia-Marcas (Portaria INPI/PR nº 106/2026)
+
+No **ia-Marcas**, um mesmo preenchimento pode abranger várias classes de Nice, mas o INPI gera **um número de pedido e uma GRU próprios para cada classe**. Ao preencher o CSV:
+
+- Mantenha **uma linha por número de processo**, com a sua respectiva classe (`classes` ou `classe_de_nice`).
+- Duas classes da mesma marca com números de processo diferentes **não devem** ser agrupadas em uma única linha; o importador identifica cada processo pelo número (`numero_processo` ou `numero_do_pedido`), não pelo nome da marca.
+- Use `status` como `Pagamento pendente` enquanto a GRU emitida ao final do protocolo aguardar quitação, ou `Protocolado` após confirmar o pagamento dentro do vencimento (sem pagamento tempestivo, o pedido é considerado inexistente nos termos do art. 157 da LPI).
+
 ## Atualizar uma carteira existente
 
 Quando o número do processo já está cadastrado, a importação atualiza esse mesmo registro. Campos opcionais ausentes ou vazios preservam os valores existentes, incluindo status, prazos, observações e última publicação RPI. Campos preenchidos no arquivo substituem os correspondentes no cadastro. Para apagar um campo, use a edição do processo no painel.
