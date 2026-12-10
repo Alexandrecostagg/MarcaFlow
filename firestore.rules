@@ -22,16 +22,46 @@ service cloud.firestore {
         && d.payload.financial.expenses is list && d.payload.financial.expenses.size() <= 5000
         && d.revision is int && d.updatedAt == request.time;
     }
+    function validWorkspaceV2(d) {
+      return d.keys().hasAll(['ownedBy', 'schemaVersion', 'revision', 'updatedAt'])
+        && d.keys().hasOnly(['ownedBy', 'schemaVersion', 'revision', 'updatedAt', 'alertConfig', 'counts'])
+        && d.schemaVersion == 2
+        && d.revision is int && d.revision >= 1
+        && d.updatedAt == request.time
+        && (!('alertConfig' in d) || d.alertConfig is map)
+        && (!('counts' in d) || d.counts is map);
+    }
+    function validSubcollectionName(collection) {
+      return collection in [
+        'clients', 'processes', 'documents', 'movements', 'imports',
+        'diagnoses', 'availabilityChecks', 'honorarios', 'faturas', 'grus', 'expenses'
+      ];
+    }
+    function validEntityDoc(d, uid, docId) {
+      return d.keys().hasOnly(['ownedBy', 'id', 'order', 'data', 'updatedAt'])
+        && d.ownedBy == uid
+        && d.id == docId
+        && d.order is number
+        && d.data is map
+        && d.updatedAt == request.time;
+    }
     match /users/{uid}/workspaces/{workspaceId} {
       allow read: if owner(uid);
       allow create: if owner(uid) && workspaceId == 'principal'
         && request.resource.data.ownedBy == uid
-        && request.resource.data.revision == 1 && validWorkspace(request.resource.data);
+        && request.resource.data.revision == 1
+        && (validWorkspace(request.resource.data) || validWorkspaceV2(request.resource.data));
       allow update: if owner(uid) && workspaceId == 'principal'
         && request.resource.data.ownedBy == uid
         && request.resource.data.revision == resource.data.get('revision', 0) + 1
-        && validWorkspace(request.resource.data);
+        && (validWorkspace(request.resource.data) || validWorkspaceV2(request.resource.data));
       allow delete: if false;
+    }
+    match /users/{uid}/workspaces/principal/{collection}/{docId} {
+      allow read: if owner(uid) && validSubcollectionName(collection);
+      allow create, update: if owner(uid) && validSubcollectionName(collection)
+        && validEntityDoc(request.resource.data, uid, docId);
+      allow delete: if owner(uid) && validSubcollectionName(collection);
     }
     // A coleção antiga permanece privada e disponível apenas para leitura/migração explícita.
     match /workspaces/{workspaceId} {

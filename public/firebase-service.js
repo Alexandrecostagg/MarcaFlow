@@ -7,8 +7,10 @@ import {
   signOut
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 import {
+  collection,
   doc,
   getDocFromServer,
+  getDocsFromServer,
   getFirestore,
   connectFirestoreEmulator,
   onSnapshot,
@@ -16,7 +18,8 @@ import {
   serverTimestamp,
   setDoc,
   deleteDoc,
-  Timestamp
+  Timestamp,
+  writeBatch
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 import { selectFirebaseRuntime } from "./firebase-runtime.js?v=2026.12.01";
 import { createFirebaseWorkspaceTransport } from "./firebase-workspace.js?v=2026.12.01";
@@ -31,7 +34,11 @@ if (runtime.emulator) {
   connectFirestoreEmulator(db, "127.0.0.1", 8088);
 }
 
-const transport = createFirebaseWorkspaceTransport({ auth, db, sdk: { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } });
+const transport = createFirebaseWorkspaceTransport({
+  auth,
+  db,
+  sdk: { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, runTransaction, serverTimestamp, writeBatch }
+});
 
 async function login(email, password) {
   if (!email || !password) {
@@ -77,6 +84,7 @@ window.marcaFlowCloud = {
   loadWorkspace: transport.load,
   saveWorkspace: transport.save,
   watchWorkspace: transport.watch,
+  migrateWorkspaceToV2: transport.migrateToV2,
   getIdToken,
   async createClientPortal(payload) {
     const user = auth.currentUser;

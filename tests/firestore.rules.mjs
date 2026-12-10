@@ -72,3 +72,29 @@ test('portal permite somente acesso por link, expira no servidor e aceita revoga
   await assertFails(sdk.getDoc(sdk.doc(anonymous, 'client_portals', id)));
   await assertSucceeds(sdk.deleteDoc(portal));
 });
+
+test('migração v1 para v2 preserva ordem, valida subcoleções nas regras e bloqueia acesso cruzado', async () => {
+  const dbA = database('A'), dbB = database('B'), tA = transport('A', dbA);
+  const workspace = emptyWorkspace();
+  workspace.clients.push({ id: 'c1', name: 'Primeiro' }, { id: 'c2', name: 'Segundo' });
+  workspace.processes.push({ id: 'p1', clientId: 'c1', brand: 'ALFA' });
+  workspace.financial.honorarios.push({ id: 'h1', value: 250 });
+  assert.equal(await tA.save('A', workspace, 0), 1);
+  assert.equal(await tA.migrateToV2('A', workspace, 1), 2);
+  const loaded = await tA.load('A');
+  assert.equal(loaded.schemaVersion, 2);
+  assert.equal(loaded.revision, 2);
+  assert.deepEqual(loaded.payload, workspace);
+
+  workspace.processes.unshift({ id: 'p0', clientId: 'c2', brand: 'BETA' });
+  workspace.clients = workspace.clients.filter(item => item.id !== 'c1');
+  assert.equal(await tA.save('A', workspace, 2), 3);
+  const afterEdit = await transport('A', dbA).load('A');
+  assert.deepEqual(afterEdit.payload, workspace);
+  assert.deepEqual(afterEdit.payload.processes.map(item => item.id), ['p0', 'p1']);
+
+  await assertFails(sdk.getDoc(sdk.doc(dbB, 'users', 'A', 'workspaces', 'principal', 'processes', 'p0')));
+  await assertFails(sdk.setDoc(sdk.doc(dbB, 'users', 'A', 'workspaces', 'principal', 'processes', 'x'), { ownedBy: 'B', id: 'x', order: 0, data: {}, updatedAt: sdk.serverTimestamp() }));
+  await assertFails(sdk.setDoc(sdk.doc(dbA, 'users', 'A', 'workspaces', 'principal', 'colecao_invalida', 'x'), { ownedBy: 'A', id: 'x', order: 0, data: {}, updatedAt: sdk.serverTimestamp() }));
+  await assertFails(sdk.setDoc(sdk.doc(dbA, 'users', 'A', 'workspaces', 'principal', 'clients', 'c3'), { ownedBy: 'A', id: 'id-diferente', order: 0, data: {}, updatedAt: sdk.serverTimestamp() }));
+});

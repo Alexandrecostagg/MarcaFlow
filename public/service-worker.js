@@ -1,9 +1,10 @@
-const CACHE_NAME = "marcaflow-v22";
+const CACHE_NAME = "marcaflow-v23";
 const V = "2026.12.01";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
   `./workspace.js?v=${V}`,
+  `./idb-storage.js?v=${V}`,
   `./portfolio-list.js?v=${V}`,
   `./firebase-workspace.js?v=${V}`,
   `./firebase-runtime.js?v=${V}`,

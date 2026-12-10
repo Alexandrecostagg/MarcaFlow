@@ -130,8 +130,9 @@ function importPortfolio(text, fileName) {
   const parsed = fileName.toLowerCase().endsWith(".csv") ? parseCsv(text) : validateJsonPayload(text);
   const records = Array.isArray(parsed) ? parsed : (parsed.processes || []);
   if (!records.length) throw new Error("O arquivo não contém processos para importar.");
-  const previous = normalizeWorkspace(data);
-  const next = normalizeWorkspace(data);
+  const allowMultiDoc = workspaceSession.isMultiDoc;
+  const previous = normalizeWorkspace(data, { allowMultiDoc });
+  const next = normalizeWorkspace(data, { allowMultiDoc });
   records.forEach(record => standardizeImportedProcess(record, next));
   try { setData(next); ensureCollections(); save(); }
   catch (error) { setData(previous); workspaceSession.rollbackMemoryDraft(previous); throw error; }

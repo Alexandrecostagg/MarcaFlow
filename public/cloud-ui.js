@@ -1,4 +1,5 @@
 import { data, ensureCollections, iso, workspaceSession, legacyWorkspace } from "./store.js?v=2026.12.01";
+import { V2_RECOMMENDED_BYTES } from "./workspace.js?v=2026.12.01";
 import { escapeHtml, openModal, closeModal, guardWorkspaceAction, downloadJson } from "./utils.js?v=2026.12.01";
 import { importPortfolio, importMonitorReportJson, importRpiXml } from "./imports.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
@@ -51,6 +52,13 @@ export function updateCloudUi() {
   const drafts = workspaceSession.pendingDrafts();
   document.getElementById("pending-drafts-notice").hidden = drafts.length === 0;
   document.getElementById("pending-draft-select").innerHTML = drafts.map(draft => `<option value="${escapeHtml(draft.id)}">${escapeHtml(draft.savedAt || "Sem data")} — ${draft.payload.processes.length} processo(s)</option>`).join("");
+  const migrationNotice = document.getElementById("v2-migration-notice");
+  if (migrationNotice) {
+    const showMigration = Boolean(appState.cloudUser && workspaceSession.ready && workspaceSession.schemaVersion !== 2 && workspaceSession.workspaceBytes >= V2_RECOMMENDED_BYTES);
+    migrationNotice.hidden = !showMigration;
+    const migrateBtn = document.getElementById("migrate-v2-button");
+    if (migrateBtn) migrateBtn.disabled = status !== "synced" || workspaceSession.hasUnpersistedChanges;
+  }
 }
 
 /** Limpa os formulários abertos e carrega a sessão correspondente à conta informada. */
@@ -162,6 +170,22 @@ export function bindCloudAndImportEvents({ onRender }) {
     const id = document.getElementById("pending-draft-select").value;
     const draft = workspaceSession.pendingDrafts().find(item => item.id === id);
     if (draft) downloadJson({ format: "marcaflow-backup", version: 2, workspace: draft.payload }, `marcaflow-rascunho-${iso()}.json`);
+  });
+
+  document.getElementById("migrate-v2-button")?.addEventListener("click", async () => {
+    if (!confirm("Uma cópia de segurança em JSON será baixada e a carteira será convertida para o formato expandido (subcoleções). Continuar?")) return;
+    const button = document.getElementById("migrate-v2-button");
+    button.disabled = true;
+    try {
+      downloadJson({ format: "marcaflow-backup", version: 2, timestamp: new Date().toISOString(), workspace: Backup.snapshot() }, `marcaflow-pre-migracao-v2-${iso()}.json`);
+      await workspaceSession.migrateToV2();
+      alert("Carteira migrada para o formato expandido com sucesso.");
+      onRender();
+    } catch (error) {
+      alert(`Não foi possível concluir a migração: ${error.message}`);
+    } finally {
+      updateCloudUi();
+    }
   });
 
   bindWorkspaceImport("rpi-file-input", importRpiXml, "Não foi possível importar");

@@ -1,35 +1,56 @@
 // Persistência e sincronização independentes do SDK: o cache nunca muda de dono.
 export const STORAGE_KEY = "marcaflow-v2";
+export const SINGLE_DOC_MAX_BYTES = 900000;
+export const V2_RECOMMENDED_BYTES = 650000;
 export const COLLECTIONS = ["clients", "processes", "documents", "movements", "imports", "diagnoses", "availabilityChecks"];
 export const FINANCIAL_COLLECTIONS = ["honorarios", "faturas", "grus", "expenses"];
+export const SUBCOLLECTIONS = [...COLLECTIONS, ...FINANCIAL_COLLECTIONS];
+
+const encoder = new TextEncoder();
+const IDB_POINTER_FORMAT = "marcaflow-idb-pointer";
 
 export function emptyWorkspace() {
   return { ...Object.fromEntries(COLLECTIONS.map(key => [key, []])), financial: Object.fromEntries(FINANCIAL_COLLECTIONS.map(key => [key, []])) };
 }
 
-export function normalizeWorkspace(input) {
+export function workspaceByteSize(input) {
+  return encoder.encode(JSON.stringify(input)).length;
+}
+
+function validateRecordArray(entries, label, allowMultiDoc) {
+  if (!Array.isArray(entries)) throw new Error(`Coleção inválida: ${label}.`);
+  if (!allowMultiDoc && entries.length > 5000) throw new Error(`Registros inválidos em ${label}.`);
+  for (const item of entries) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`Registros inválidos em ${label}.`);
+    if (allowMultiDoc && encoder.encode(JSON.stringify(item)).length > SINGLE_DOC_MAX_BYTES) {
+      throw new Error(`Registro em ${label} excede o limite de 900 KB por documento.`);
+    }
+  }
+  return entries;
+}
+
+export function normalizeWorkspace(input, { allowMultiDoc = false } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Workspace inválido.");
   const output = emptyWorkspace();
   if (input.financial !== undefined && (!input.financial || typeof input.financial !== "object" || Array.isArray(input.financial))) throw new Error("Financeiro inválido.");
   for (const key of COLLECTIONS) {
-    if (input[key] !== undefined && !Array.isArray(input[key])) throw new Error(`Coleção inválida: ${key}.`);
-    output[key] = input[key] || [];
-    if (output[key].length > 5000 || output[key].some(item => !item || typeof item !== "object" || Array.isArray(item))) throw new Error(`Registros inválidos em ${key}.`);
+    output[key] = validateRecordArray(input[key] === undefined ? [] : input[key], key, allowMultiDoc);
   }
   for (const key of FINANCIAL_COLLECTIONS) {
-    const entries = input.financial?.[key] || [];
-    if (!Array.isArray(entries) || entries.length > 5000 || entries.some(item => !item || typeof item !== "object" || Array.isArray(item))) throw new Error(`Financeiro inválido: ${key}.`);
-    output.financial[key] = entries;
+    const entries = input.financial?.[key] === undefined ? [] : input.financial[key];
+    output.financial[key] = validateRecordArray(entries, key, allowMultiDoc);
   }
   if (input.alertConfig) output.alertConfig = input.alertConfig;
   const json = JSON.stringify(output);
-  if (new TextEncoder().encode(json).length > 900000) throw new Error("Carteira excede o limite de 900 KB. Exporte um backup antes de continuar.");
+  if (!allowMultiDoc && encoder.encode(json).length > SINGLE_DOC_MAX_BYTES) {
+    throw new Error("Carteira excede o limite de 900 KB. Exporte um backup antes de continuar.");
+  }
   return JSON.parse(json);
 }
 
 export function workspaceKey(uid) { return `${STORAGE_KEY}:${uid ? `user:${encodeURIComponent(uid)}` : "local"}`; }
 
-export function createWorkspaceSession({ storage, transport, sessionId = "default", canApplyRemote = () => true, onChange = () => {}, onStatus = () => {}, debounceMs = 600, retryMs = 3000, deferMs = 250 }) {
+export function createWorkspaceSession({ storage, asyncStorage = null, transport, sessionId = "default", canApplyRemote = () => true, onChange = () => {}, onStatus = () => {}, debounceMs = 600, retryMs = 3000, deferMs = 250 }) {
   const data = emptyWorkspace();
   let uid = null, generation = 0, timer, unsubscribe, inFlight, edit = 0, envelope, ready = false, status = "local";
   let recoveryTimer, deferredTimer, deferredRemote, watchEpoch = 0, watching = false;
@@ -38,16 +59,43 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   const emit = (next, error = null) => {
     if (memoryDraft && next !== "unsaved") memoryDraft.previousStatus = next;
     status = memoryDraft ? "unsaved" : next;
-    onStatus({ status, uid, pending: Boolean(memoryDraft || envelope?.pending), error });
+    onStatus({ status, uid, pending: Boolean(memoryDraft || envelope?.pending), schemaVersion: envelope?.schemaVersion || 1, error });
   };
-  const replace = payload => { Object.keys(data).forEach(key => delete data[key]); Object.assign(data, normalizeWorkspace(payload)); onChange(data); };
+  const allowMultiDocFor = (targetEnvelope = envelope) => Boolean(targetEnvelope?.schemaVersion === 2 || (!uid && asyncStorage));
+  const replace = (payload, allowMultiDoc = allowMultiDocFor()) => {
+    const normalized = normalizeWorkspace(payload, { allowMultiDoc });
+    Object.keys(data).forEach(key => delete data[key]);
+    Object.assign(data, normalized);
+    onChange(data);
+  };
   const pendingKey = owner => `${workspaceKey(owner)}:pending:${sessionId}`;
+  const storageKeyFor = (owner, pending) => (owner && pending ? pendingKey(owner) : workspaceKey(owner));
+  const queueAsyncPersist = (targetKey, next, token) => {
+    if (!asyncStorage) return;
+    void asyncStorage.set(targetKey, next).catch(error => {
+      if (token !== generation) return;
+      const wrapped = Object.assign(new Error("Não foi possível atualizar a cópia expandida em IndexedDB. Exporte seus dados antes de continuar."), { code: "workspace/storage-error", cause: error });
+      memoryDraft = { payload: next.payload, savedAt: next.savedAt, previousStatus: memoryDraft?.previousStatus || status };
+      clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined;
+      emit("unsaved", wrapped);
+    });
+  };
   const persist = (next = envelope) => {
+    const targetKey = storageKeyFor(uid, next.pending);
+    const json = JSON.stringify(next);
+    const useAsyncStore = Boolean(asyncStorage) && (next.schemaVersion === 2 || encoder.encode(json).length > SINGLE_DOC_MAX_BYTES);
     try {
-      if (uid && next.pending) storage.setItem(pendingKey(uid), JSON.stringify(next));
-      else {
-        storage.setItem(workspaceKey(uid), JSON.stringify(next));
-        if (uid) storage.removeItem(pendingKey(uid));
+      if (useAsyncStore) {
+        const pointer = { format: IDB_POINTER_FORMAT, owner: next.owner, revision: next.revision, schemaVersion: next.schemaVersion || 1, pending: Boolean(next.pending), savedAt: next.savedAt || "" };
+        storage.setItem(targetKey, JSON.stringify(pointer));
+        if (uid && !next.pending) {
+          storage.removeItem(pendingKey(uid));
+          void asyncStorage.delete?.(pendingKey(uid)).catch(() => {});
+        }
+        queueAsyncPersist(targetKey, structuredClone(next), generation);
+      } else {
+        storage.setItem(targetKey, json);
+        if (uid && !next.pending) storage.removeItem(pendingKey(uid));
       }
     } catch {
       const error = new Error("Não foi possível atualizar a cópia recuperável neste navegador. Exporte seus dados e confira o armazenamento antes de tentar novamente.");
@@ -72,7 +120,7 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   function reportFailure(error) {
     clearTimeout(timer);
     if (error.code === "workspace/conflict") { clearRecovery(); emit("conflict", error); }
-    else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed", "workspace/storage-error"].includes(error.code)) {
+    else if (["permission-denied", "unauthenticated", "invalid-argument", "workspace/session-changed", "workspace/storage-error", "workspace/batch-too-large"].includes(error.code)) {
       if (deferredRemote) deferredRemote.options.allowRetry = false;
       clearRecovery(); emit("error", error);
     }
@@ -131,17 +179,37 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       scheduleDeferred();
     } else acceptRemote(remote, options);
   }
-  function read(owner) {
-    const raw = (owner && storage.getItem(pendingKey(owner))) || storage.getItem(workspaceKey(owner));
-    if (!raw) return { owner, revision: 0, pending: false, payload: emptyWorkspace() };
-    const saved = JSON.parse(raw);
+  function finalizeSaved(saved, owner) {
     if (saved.owner !== owner || !Number.isSafeInteger(saved.revision) || saved.revision < 0) throw new Error("Cache incompatível. Exporte os dados antes de recuperar a carteira.");
-    return { ...saved, payload: normalizeWorkspace(saved.payload) };
+    const schemaVersion = saved.schemaVersion === 2 ? 2 : 1;
+    const allowMultiDoc = schemaVersion === 2 || (!owner && Boolean(asyncStorage));
+    return { ...saved, schemaVersion, payload: normalizeWorkspace(saved.payload, { allowMultiDoc }) };
+  }
+  function prepareRead(owner) {
+    const pendingRaw = owner ? storage.getItem(pendingKey(owner)) : null;
+    const targetKey = pendingRaw ? pendingKey(owner) : workspaceKey(owner);
+    const raw = pendingRaw || storage.getItem(workspaceKey(owner));
+    if (!raw) return { async: false, value: { owner, revision: 0, schemaVersion: 1, pending: false, payload: emptyWorkspace() } };
+    const saved = JSON.parse(raw);
+    if (saved?.format === IDB_POINTER_FORMAT) {
+      if (!asyncStorage) throw new Error("Cache expandido indisponível neste ambiente.");
+      return {
+        async: true,
+        load: async () => {
+          const full = await asyncStorage.get(targetKey);
+          if (!full) throw new Error("Cópia expandida ausente no IndexedDB. Exporte ou recarregue da nuvem.");
+          return finalizeSaved(full, owner);
+        }
+      };
+    }
+    return { async: false, value: finalizeSaved(saved, owner) };
   }
   function adopt(remote) {
-    const next = { owner: uid, revision: revisionOf(remote), pending: false, payload: normalizeWorkspace(remote?.payload || emptyWorkspace()) };
+    const schemaVersion = remote?.schemaVersion === 2 ? 2 : (envelope?.schemaVersion === 2 ? 2 : 1);
+    const allowMultiDoc = schemaVersion === 2;
+    const next = { owner: uid, revision: revisionOf(remote), schemaVersion, pending: false, payload: normalizeWorkspace(remote?.payload || emptyWorkspace(), { allowMultiDoc }) };
     persist(next); envelope = next;
-    replace(envelope.payload);
+    replace(envelope.payload, allowMultiDoc);
   }
   function acceptRemote(remote, { force = false, allowRetry = false, discardPending = false } = {}) {
     const revision = revisionOf(remote);
@@ -162,9 +230,17 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
     stopWatch(); inFlight = undefined; ready = false; memoryDraft = undefined;
     uid = owner; edit = 0; retryDelay = retryMs;
     // Limpa a memória antes de qualquer leitura ou espera de rede.
-    replace(emptyWorkspace());
-    try { envelope = read(uid); replace(envelope.payload); }
-    catch (error) { envelope = null; emit("error", error); return; }
+    replace(emptyWorkspace(), false);
+    try {
+      const prepared = prepareRead(uid);
+      const loadedEnvelope = prepared.async ? await prepared.load() : prepared.value;
+      if (token !== generation) return;
+      envelope = loadedEnvelope;
+      replace(envelope.payload, allowMultiDocFor(envelope));
+    } catch (error) {
+      if (token !== generation) return;
+      envelope = null; emit("error", error); return;
+    }
     if (!uid) { ready = true; emit("local"); return; }
     emit("loading");
     let loaded = false;
@@ -182,7 +258,8 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   function save(payload = data) {
     if (!ready || !envelope) throw new Error("Aguarde o carregamento da conta antes de salvar.");
     if (status === "conflict") throw new Error("Resolva o conflito de sincronização antes de editar a carteira.");
-    const next = { ...envelope, payload: normalizeWorkspace(payload), pending: Boolean(uid), savedAt: new Date().toISOString() };
+    const allowMultiDoc = allowMultiDocFor(envelope);
+    const next = { ...envelope, schemaVersion: envelope.schemaVersion || 1, payload: normalizeWorkspace(payload, { allowMultiDoc }), pending: Boolean(uid), savedAt: new Date().toISOString() };
     // Se o disco estiver cheio, não anunciamos sucesso nem enviamos uma cópia não recuperável.
     try { persist(next); }
     catch (error) {
@@ -197,14 +274,14 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
   function retrySave() {
     if (!memoryDraft) return;
     const payload = memoryDraft.payload;
-    save(payload); replace(payload);
+    save(payload); replace(payload, allowMultiDocFor(envelope));
   }
   // Usado apenas por operações que revertem integralmente uma tentativa falha.
   function rollbackMemoryDraft(payload = envelope.payload) {
     if (!memoryDraft) return;
     const previousStatus = memoryDraft.previousStatus;
     memoryDraft = undefined;
-    replace(payload); emit(previousStatus);
+    replace(payload, allowMultiDocFor(envelope)); emit(previousStatus);
     if (envelope.pending && previousStatus === "pending") schedule();
     if (previousStatus === "offline") scheduleRecovery();
     ensureWatch(); scheduleDeferred();
@@ -254,6 +331,35 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       ensureWatch(); drainDeferred();
     } catch (error) { if (token === generation) reportFailure(error); }
   }
+  async function migrateToV2() {
+    if (!uid || !ready || !envelope || memoryDraft || inFlight) throw new Error("Aguarde a sincronização concluir antes de migrar.");
+    if (envelope.pending || status !== "synced") throw new Error("Sincronize as alterações pendentes antes de migrar.");
+    if (envelope.schemaVersion === 2) return envelope.revision;
+    if (typeof transport.migrateToV2 !== "function") throw new Error("O transporte atual não suporta migração para o formato expandido.");
+    const token = generation, owner = uid, payload = structuredClone(envelope.payload), expectedRevision = envelope.revision;
+    emit("saving");
+    const operation = (async () => {
+      try {
+        const revision = await transport.migrateToV2(owner, payload, expectedRevision);
+        if (token !== generation) return revision;
+        envelope = { ...envelope, revision, schemaVersion: 2, pending: false };
+        persist(envelope); clearRecovery(); retryDelay = retryMs;
+        emit("synced");
+        return revision;
+      } catch (error) {
+        if (token === generation) reportFailure(error);
+        throw error;
+      } finally {
+        if (token === generation) {
+          inFlight = undefined;
+          drainDeferred();
+          if (token === generation && status !== "offline") ensureWatch();
+        }
+      }
+    })();
+    inFlight = operation;
+    return operation;
+  }
   function close() { ++generation; ready = false; clearTimeout(timer); clearRecovery(); clearTimeout(deferredTimer); deferredTimer = undefined; deferredRemote = undefined; stopWatch(); }
   function pendingDrafts() {
     if (!uid) return [];
@@ -263,10 +369,10 @@ export function createWorkspaceSession({ storage, transport, sessionId = "defaul
       if (!id?.startsWith(`${workspaceKey(uid)}:pending:`) || id === pendingKey(uid)) continue;
       try {
         const draft = JSON.parse(storage.getItem(id));
-        if (draft.owner === uid && draft.pending) drafts.push({ id, savedAt: draft.savedAt || "", payload: normalizeWorkspace(draft.payload) });
+        if (draft.owner === uid && draft.pending && draft.payload) drafts.push({ id, savedAt: draft.savedAt || "", payload: normalizeWorkspace(draft.payload, { allowMultiDoc: draft.schemaVersion === 2 }) });
       } catch { /* Preservar arquivos corrompidos para recuperação manual. */ }
     }
     return drafts.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   }
-  return { data, start, save, retrySave, rollbackMemoryDraft, flush, refresh, close, pendingDrafts, get sessionVersion() { return generation; }, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, get hasUnpersistedChanges() { return Boolean(memoryDraft); }, snapshot: () => structuredClone(memoryDraft ? { ...envelope, payload: memoryDraft.payload, pending: true, memoryOnly: true, savedAt: memoryDraft.savedAt } : envelope) };
+  return { data, start, save, retrySave, rollbackMemoryDraft, flush, refresh, migrateToV2, close, pendingDrafts, get sessionVersion() { return generation; }, get uid() { return uid; }, get ready() { return ready; }, get status() { return status; }, get schemaVersion() { return envelope?.schemaVersion || 1; }, get isMultiDoc() { return allowMultiDocFor(envelope); }, get workspaceBytes() { return workspaceByteSize(data); }, get hasUnpersistedChanges() { return Boolean(memoryDraft); }, snapshot: () => structuredClone(memoryDraft ? { ...envelope, payload: memoryDraft.payload, pending: true, memoryOnly: true, savedAt: memoryDraft.savedAt } : envelope) };
 }

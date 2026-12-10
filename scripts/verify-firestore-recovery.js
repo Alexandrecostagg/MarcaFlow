@@ -47,7 +47,7 @@ try {
       const transport = createFirebaseWorkspaceTransport({ auth: { currentUser: { uid } }, db, sdk });
       const remote = await transport.load(uid);
       assert.ok(remote?.payload, 'Carteira restaurada deve abrir pelo adaptador da aplicação.');
-      normalizeWorkspace(remote.payload);
+      normalizeWorkspace(remote.payload, { allowMultiDoc: remote.schemaVersion === 2 });
       workspaces++;
     }
   }

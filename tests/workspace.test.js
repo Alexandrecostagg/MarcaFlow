@@ -337,4 +337,54 @@ test('validação mantém o financeiro e rejeita backup malformado ou excessivo'
   assert.equal(normalizeWorkspace(workspace).financial.expenses[0].value, 100);
   assert.throws(() => normalizeWorkspace({ clients: {} }), /Coleção inválida/);
   assert.throws(() => normalizeWorkspace({ clients: [{ name: 'x'.repeat(900001) }] }), /limite/);
+  const large = emptyWorkspace();
+  for (let index = 0; index < 4; index++) large.processes.push({ id: `p-${index}`, notes: 'x'.repeat(300000) });
+  assert.throws(() => normalizeWorkspace(large), /900 KB/);
+  assert.equal(normalizeWorkspace(large, { allowMultiDoc: true }).processes.length, 4);
+  assert.throws(() => normalizeWorkspace({ clients: [{ name: 'x'.repeat(900001) }] }, { allowMultiDoc: true }), /900 KB por documento/);
+});
+
+test('sessão v2 usa armazenamento assíncrono acima de 900 KB e migra de v1 preservando dados', async t => {
+  const asyncMap = new Map();
+  const asyncStorage = {
+    get: async key => structuredClone(asyncMap.get(key) ?? null),
+    set: async (key, value) => { asyncMap.set(key, structuredClone(value)); },
+    delete: async key => { asyncMap.delete(key); }
+  };
+  let migrated = false;
+  const { session, storage, remote } = harness(t, {
+    sessionOptions: { asyncStorage },
+    transport: {
+      migrateToV2: async (uid, payload, expected) => {
+        migrated = true;
+        remote.set(uid, { payload: structuredClone(payload), revision: expected + 1, schemaVersion: 2 });
+        return expected + 1;
+      }
+    }
+  });
+  await session.start('A');
+  session.data.clients.push({ id: 'c1', name: 'Inicial' });
+  session.save();
+  await assert.rejects(() => session.migrateToV2(), /Sincronize/);
+  await session.flush();
+  assert.equal(session.schemaVersion, 1);
+  const nextRevision = await session.migrateToV2();
+  assert.equal(migrated, true);
+  assert.equal(nextRevision, 2);
+  assert.equal(session.schemaVersion, 2);
+  for (let index = 0; index < 4; index++) session.data.processes.push({ id: `big-${index}`, notes: 'a'.repeat(300000) });
+  session.save();
+  await session.flush();
+  assert.equal(JSON.parse(storage.getItem(workspaceKey('A'))).format, 'marcaflow-idb-pointer');
+  assert.equal((await asyncStorage.get(workspaceKey('A'))).payload.processes.length, 4);
+  const reopened = createWorkspaceSession({
+    storage,
+    asyncStorage,
+    transport: { load: async uid => structuredClone(remote.get(uid) || null), save: async () => 4 },
+    debounceMs: 100000
+  });
+  t.after(() => reopened.close());
+  await reopened.start('A');
+  assert.equal(reopened.schemaVersion, 2);
+  assert.equal(reopened.data.processes.length, 4);
 });

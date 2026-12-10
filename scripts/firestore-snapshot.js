@@ -1,5 +1,5 @@
 // Leitura paginada em um único readTime, incluindo subcoleções sem documento pai.
-export async function collectFirestoreSnapshot(api, { projectId = 'marcaflow-inpi', readTime = new Date(Date.now() - 5000).toISOString(), maxDocuments = 5000 } = {}) {
+export async function collectFirestoreSnapshot(api, { projectId = 'marcaflow-inpi', readTime = new Date(Date.now() - 5000).toISOString(), maxDocuments = 50000 } = {}) {
   if (projectId !== 'marcaflow-inpi') throw new Error('Projeto inesperado para este exportador.');
   const root = `projects/${projectId}/databases/(default)/documents`;
   const documents = [], visited = new Set();
