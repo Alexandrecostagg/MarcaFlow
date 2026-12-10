@@ -63,15 +63,15 @@ function sanitizeXmlText(xmlText) {
   return xmlText;
 }
 
-function validateJsonPayload(text) {
+function validateJsonPayload(text, { maxBytes = 5242880, maxRecords = 5000 } = {}) {
   if (typeof text !== "string") throw new Error("Payload inválido: não é string.");
-  if (text.length > 5242880) throw new Error("Arquivo muito grande: limite de 5MB excedido.");
+  if (text.length > maxBytes) throw new Error(`Arquivo muito grande: limite de ${Math.round(maxBytes / 1048576)}MB excedido.`);
   try {
     const parsed = JSON.parse(text);
     if (parsed === null) throw new Error("JSON vazio ou nulo.");
-    if (Array.isArray(parsed) && parsed.length > 5000) throw new Error("Arquivo com mais de 5000 registros.");
-    if (typeof parsed === "object" && !Array.isArray(parsed) && parsed.processes && Array.isArray(parsed.processes) && parsed.processes.length > 5000) {
-      throw new Error("Arquivo com mais de 5000 registros.");
+    if (Array.isArray(parsed) && parsed.length > maxRecords) throw new Error(`Arquivo com mais de ${maxRecords} registros.`);
+    if (typeof parsed === "object" && !Array.isArray(parsed) && parsed.processes && Array.isArray(parsed.processes) && parsed.processes.length > maxRecords) {
+      throw new Error(`Arquivo com mais de ${maxRecords} registros.`);
     }
     return parsed;
   } catch (error) {

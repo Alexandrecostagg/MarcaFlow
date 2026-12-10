@@ -117,3 +117,31 @@ test('quota preserva rascunho; recuperação sincroniza uma vez e sobrevive à r
   assert.deepEqual(reopened.data,confirmed.payload);
  }finally{for(const session of sessions)session.close();}
 });
+
+test('migração v2 suporta carteira acima de 900 KB, lote > 450 docs e watch em tempo real', async () => {
+ const v2Peer=context('v2-peer');await signInWithEmailAndPassword(v2Peer.auth,emailA,password);
+ const current=await first.transport.load(uidA);
+ const migratedRev=await first.transport.migrateToV2(uidA,current.payload,current.revision);
+ assert.equal(migratedRev,current.revision+1);
+ const peerLoaded=await v2Peer.transport.load(uidA);
+ assert.equal(peerLoaded.schemaVersion,2);
+ assert.deepEqual(peerLoaded.payload,current.payload);
+
+ let unsubscribe;
+ const watched=new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>{unsubscribe?.();reject(Error('Snapshot v2 não confirmado'));},8000);
+  unsubscribe=v2Peer.transport.watch(uidA,remote=>{if(remote?.revision===migratedRev+1){clearTimeout(timeout);resolve(remote);}},reject);
+ });
+
+ const large=structuredClone(current.payload);
+ const padding='x'.repeat(1800);
+ for(let index=0;index<520;index++)large.processes.unshift({id:`v2-${index}`,clientId:'sintetico',brand:`MARCA-${index}`,notes:padding});
+ const largeRev=await first.transport.save(uidA,large,migratedRev);
+ assert.equal(largeRev,migratedRev+1);
+ const observed=await watched;
+ unsubscribe();
+ assert.equal(observed.payload.processes.length,large.processes.length);
+ assert.equal(observed.payload.processes[0].id,'v2-519');
+ assert.equal(observed.payload.processes.at(-1).id,'p1');
+ await assert.rejects(v2Peer.transport.save(uidA,emptyWorkspace(),migratedRev),{code:'workspace/conflict'});
+});

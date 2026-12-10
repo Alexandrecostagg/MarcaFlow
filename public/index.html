@@ -105,6 +105,7 @@
       </header>
 
       <div id="sync-notice" class="notice sync-notice" role="status" hidden><span id="sync-message"></span><button type="button" class="secondary-button" id="retry-sync">Tentar sincronizar</button><button type="button" class="secondary-button" id="use-cloud-version" hidden>Carregar versão da nuvem</button></div>
+      <div id="v2-migration-notice" class="notice sync-notice" hidden><span id="v2-migration-message">Esta carteira está próxima do limite de 900 KB por documento. Baixe uma cópia e migre para o formato expandido.</span><button type="button" class="secondary-button" id="migrate-v2-button">Baixar backup e migrar</button></div>
       <div id="legacy-data-notice" class="notice sync-notice" hidden>Há dados da versão anterior preservados neste navegador. Exporte e restaure na conta correta.<button type="button" class="secondary-button" id="export-legacy-data">Exportar dados anteriores</button></div>
       <div id="pending-drafts-notice" class="notice sync-notice" hidden>Há alterações pendentes de outra aba desta conta. Exporte para revisar e recuperar.<label>Rascunho<select id="pending-draft-select"></select></label><button type="button" class="secondary-button" id="export-pending-draft">Exportar rascunho</button></div>
       <section id="app-view" class="content"></section>

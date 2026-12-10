@@ -34,3 +34,10 @@ test('snapshot completo preserva campos Firestore e regras sem texto em claro', 
   assert.deepEqual(decryptFirestoreSnapshot(encrypted, keys.privateKey), snapshot);
   assert.throws(() => encryptFirestoreSnapshot({ ...snapshot, projectId: 'outro' }, keys.publicKey));
 });
+test('cópia externa criptografada suporta carteira expandida acima de 900 KB', () => {
+  const large = emptyWorkspace();
+  for (let index = 0; index < 4; index++) large.processes.push({ id: `p-${index}`, brand: `MARCA-${index}`, notes: 'x'.repeat(300000) });
+  const encrypted = encryptBackup(large, keys.publicKey);
+  const restored = decryptBackup(encrypted, keys.privateKey);
+  assert.equal(restored.workspace.processes.length, 4);
+});
