@@ -7,7 +7,7 @@ import { analyzeAllAgainstTarget, renderAnteriorityReport } from "./antteriority
 import { petitionsView, showPetitionForm, handlePetitionSubmit } from "./petitions.js?v=2026.12.01";
 import { generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink } from "./client-dashboard.js?v=2026.12.01";
 import { syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus } from "./emarcas.js?v=2026.12.01";
-import { addHonorario, addFatura, addGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData } from "./financial.js?v=2026.12.01";
+import { addHonorario, addFatura, addGRU, addGRUPaid, markGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData } from "./financial.js?v=2026.12.01";
 import { generateProcessReport, generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
 import { appState } from "./app-state.js?v=2026.12.01";
 
@@ -21,7 +21,7 @@ export function registerLegacyGlobals(renderFn) {
     petitionsView, showPetitionForm, handlePetitionSubmit,
     generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink,
     syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus,
-    addHonorario, addFatura, addGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData,
+    addHonorario, addFatura, addGRU, addGRUPaid, markGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData,
     generateProcessReport, generateClientSummaryReport, saveReportHTML,
     data, save, processById, client, flowStageByStatus, FILTER_PROCESSES: filterProcesses,
     render: renderFn

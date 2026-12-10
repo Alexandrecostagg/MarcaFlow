@@ -55,9 +55,9 @@ function standardizeImportedProcess(record, workspace = data) {
   record = Object.fromEntries(Object.entries(record).map(([key, value]) => [normalizeKey(key), value]));
   const clientName = valueOf(record, "client", "cliente", "titular", "razao social", "nome titular");
   const brand = valueOf(record, "brand", "marca");
-  const classes = valueOf(record, "classes", "classes nice", "classe", "classlist");
+  const classes = valueOf(record, "classes", "classes nice", "classe", "classe de nice", "classlist");
   if (!brand || !clientName || !classes) throw new Error("Cada linha precisa informar marca, titular/cliente e classes.");
-  const rawNumber = valueOf(record, "number", "numero processo", "processo");
+  const rawNumber = valueOf(record, "number", "numero processo", "numero do processo", "numero pedido", "numero do pedido", "processo");
   if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
   const number = String(rawNumber).replace(/\D/g, "");
   const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);

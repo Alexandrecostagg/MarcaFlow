@@ -137,7 +137,7 @@ test('GRU mantém descrição, código, data e comprovante no cadastro e backup'
   t.after(() => { store.setData(previous); store.save(); window.render(); });
   click('[data-view="financial"]'); click('#add-gru');
   let form = document.getElementById('financial-entry-form');
-  fill(form, { description: 'GRU sintética de teste', value: '12.30', date: '2026-11-20', code: 'QA-GRU', receipt: 'Referência sintética' }); submit(form);
+  fill(form, { processId: store.data.processes[0].id, description: 'GRU sintética de teste', value: '12.30', status: 'paid', date: '2026-11-20', code: 'QA-GRU', receipt: 'Referência sintética' }); submit(form);
   const entry = store.load().financial.grus.at(-1);
   assert.equal(entry.description, 'GRU sintética de teste');
   assert.equal(entry.paymentDate, '2026-11-20'); assert.equal(entry.code, 'QA-GRU');
@@ -706,4 +706,97 @@ test('agentProcessPayload preserva n/r e relatório de anterioridade trata carte
   const emptyReport = renderAnteriorityReport(analyzeAllAgainstTarget('NOVA', ['35']));
   assert.match(emptyReport, /badge gray/);
   assert.equal(emptyReport.includes('undefined'), false);
+});
+
+test('ia-Marcas: CSV com mesma marca e duas classes/números não duplica e GRUs pendentes não somam ao total pago', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.setData({
+    ...store.data,
+    clients: [],
+    processes: [],
+    financial: {
+      honorarios: [],
+      faturas: [],
+      grus: [{ id: 'gru-antiga', description: 'GRU antiga preservada', value: 150 }],
+      expenses: []
+    }
+  });
+
+  const csv = [
+    'marca;titular;cpf_cnpj;numero_processo;classes;status',
+    'AURORA FICTICIA;Titular Sintetico LTDA;12345678000190;930000001;25;Protocolado',
+    'AURORA FICTICIA;Titular Sintetico LTDA;12345678000190;930000002;35;Protocolado'
+  ].join('\n');
+
+  imports.importPortfolio(csv, 'ia-marcas-ficticio.csv');
+  imports.importPortfolio(csv, 'ia-marcas-ficticio.csv');
+  assert.equal(store.data.processes.length, 2);
+  const proc25 = store.data.processes.find(p => p.number === '930000001');
+  const proc35 = store.data.processes.find(p => p.number === '930000002');
+  assert.equal(proc25.brand, 'AURORA FICTICIA');
+  assert.equal(proc25.classes, '25');
+  assert.equal(proc35.brand, 'AURORA FICTICIA');
+  assert.equal(proc35.classes, '35');
+
+  click('[data-view="financial"]');
+  click('#add-gru');
+  let form = document.getElementById('financial-entry-form');
+  const optionTexts = [...form.elements.processId.options].map(o => o.textContent);
+  assert.ok(optionTexts.includes('AURORA FICTICIA — Processo nº 930000001 — Classe 25'));
+  assert.ok(optionTexts.includes('AURORA FICTICIA — Processo nº 930000002 — Classe 35'));
+  assert.equal(form.elements.processId.value, '');
+  assert.equal(form.elements.status.value, 'pending');
+  assert.equal(form.elements.date.value, '');
+  assert.equal(form.elements.date.required, false);
+
+  // Não vincula automaticamente se o processo não for selecionado.
+  fill(form, { description: 'Sem processo', value: '440' });
+  submit(form);
+  assert.equal(store.data.financial.grus.length, 1);
+
+  // Lança GRU pendente no processo 930000001 (classe 25) sem data de pagamento.
+  fill(form, { processId: proc25.id, description: 'GRU Classe 25', value: '440' });
+  submit(form);
+  // Lança GRU pendente no processo 930000002 (classe 35) sem data de pagamento.
+  click('#add-gru');
+  form = document.getElementById('financial-entry-form');
+  fill(form, { processId: proc35.id, description: 'GRU Classe 35', value: '860' });
+  submit(form);
+
+  const gru25 = store.data.financial.grus.find(g => g.processId === proc25.id);
+  const gru35 = store.data.financial.grus.find(g => g.processId === proc35.id);
+  assert.equal(gru25.status, 'pending');
+  assert.equal(gru25.paymentDate, '');
+  assert.equal(gru35.status, 'pending');
+  assert.equal(gru35.paymentDate, '');
+  assert.equal(window.calculateFinancialTotals().grusPaid, 150);
+
+  // Ação explícita para marcar apenas a GRU do processo 930000002 como paga exige data.
+  click(`[data-gru-mark-paid="${gru35.id}"]`);
+  form = document.getElementById('financial-entry-form');
+  assert.equal(form.elements.status.value, 'paid');
+  assert.equal(form.elements.date.required, true);
+  submit(form);
+  assert.equal(store.data.financial.grus.find(g => g.id === gru35.id).status, 'pending');
+
+  // Informa data explícita de pagamento e confirma.
+  fill(form, { date: '2026-12-10' });
+  submit(form);
+  const saved35 = store.load().financial.grus.find(g => g.id === gru35.id);
+  const saved25 = store.load().financial.grus.find(g => g.id === gru25.id);
+  const savedLegacy = store.load().financial.grus.find(g => g.id === 'gru-antiga');
+  assert.equal(saved35.status, 'paid');
+  assert.equal(saved35.paymentDate, '2026-12-10');
+  assert.equal(saved35.processId, proc35.id);
+  assert.equal(saved25.status, 'pending');
+  assert.equal(saved25.paymentDate, '');
+  assert.equal(savedLegacy.value, 150);
+  assert.equal(savedLegacy.status, undefined);
+  assert.equal(window.calculateFinancialTotals().grusPaid, 1010);
+  assert.equal(proc35.status, 'Protocolado');
+  const renderedText = document.getElementById('app-view').textContent;
+  assert.match(renderedText, /GRU antiga preservada/);
+  assert.match(renderedText, /150,00/);
+  assert.throws(() => window.markGRUPaid(gru25.id, ''), /data de pagamento/);
 });
