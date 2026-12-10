@@ -15,10 +15,10 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 |---|---|
 | Clientes, processos e documentos | Cadastro, edição e exclusão. Clientes/processos paginados em 25 itens, busca e filtros combinados. Documentos são referências/metadados; não há upload de anexos. |
 | Persistência | Cache por conta, fila durável por aba, reconexão mesmo sem novas edições, atualizações adiadas durante formulários, revisão transacional e detecção de conflito. “Sincronizado” exige confirmação do servidor e gravação recuperável local. |
-| Financeiro | Honorários, faturas, GRUs pagas e despesas no mesmo workspace, sincronização e backup. |
+| Financeiro | Honorários, faturas, GRUs (pendentes com vencimento opcional e alertas, ou pagas mediante ação explícita e data) e despesas no mesmo workspace, preservando lançamentos antigos sem reclassificação. |
 | RPI | Importação de XML/relatório JSON, identificação de despachos, origem da publicação e deduplicação. Datas são sugestões operacionais para revisão. |
 | Busca e anterioridade | Comparação heurística com a carteira da conta. A pesquisa na base do INPI é feita no portal oficial e registrada em Disponibilidade. |
-| Taxas/GRU | Estimativa com serviço explicitamente escolhido. A emissão e o pagamento ocorrem no portal oficial do INPI; o HTML exportado é um resumo. |
+| Taxas/GRU | Estimativa com serviço explicitamente escolhido, link para o e-INPI/ia-Marcas e atalho para lançar GRU pendente no Financeiro. A emissão e o pagamento ocorrem nos portais oficiais do INPI; o HTML exportado é um resumo. |
 | Portal do cliente | Cópia dos campos operacionais selecionados, link aleatório de 256 bits, validade de 24 horas e revogação. Sem CPF/CNPJ, contatos, notas ou financeiro. Depende das novas regras do Firestore publicadas. |
 | IA | Função autenticada `/api/agent`, com fontes locais e fallback quando o provedor não está configurado. |
 | Recuperação | Backup completo, sete cópias locais válidas por conta, exportação e ferramentas de criptografia/restauração com recibo SHA-256. |
@@ -53,7 +53,7 @@ Edições são salvas primeiro no cache da conta e enviadas em sequência. Falha
 
 A recuperação após desconexão restabelece a escuta remota. Respostas antigas não substituem revisões mais novas, e atualizações recebidas durante uma edição são aplicadas após o fechamento do formulário quando não houver conflito. Trocar de conta limpa essa fila remota. Falhas de permissão ou de armazenamento interrompem a repetição automática até nova tentativa explícita.
 
-A carteira ainda ocupa um documento Firestore; há limite preventivo de 900 KB por workspace. Carteiras maiores exigirão migração para documentos por entidade, com ensaio e compatibilidade próprios.
+Contas antigas no formato `v1` continuam ocupando um único documento Firestore com limite preventivo de 900 KB por workspace. Carteiras maiores podem ser migradas explicitamente para o formato `v2` (manifesto em `principal` + subcoleções por entidade + cache local expandido em IndexedDB), mantendo o teto de 900 KB por documento individual, download prévio automático de backup e escrita incremental por *diff*.
 
 As listas de Clientes e Processos exibem 25 itens por página. A busca consulta toda a carteira; em Processos, preserva os filtros de status, etapa e classe e retorna à primeira página dos resultados. O seletor de página permite acesso direto ao final da lista. Paginar a interface não altera o documento nem reduz leituras do Firestore. `npm run benchmark:portfolio` reproduz o ensaio sintético descrito em [GUIDE.md](GUIDE.md).
 
@@ -83,7 +83,7 @@ Em 01/12/2026, o responsável escolheu **manter apenas a cópia manual local**. 
 
 - [Tabela de retribuições de marcas consultada em 01/12/2026](https://www.gov.br/inpi/pt-br/servicos/marcas/NovaTabeladeRetribuiesINPI_MARCAS_Final_20_dez_25.pdf).
 - [Orientações oficiais para GRU e etapas do pedido](https://www.gov.br/inpi/pt-br/plataforma-integrada-de-atendimento/logica-dos-servicos).
-- [Portal da RPI](https://revistas.inpi.gov.br/rpi/) e [Manual de Marcas](https://manualdemarcas.inpi.gov.br/projects/manual/wiki/Manual_de_Marcas).
+- [Portal da RPI](https://revistas.inpi.gov.br/rpi/), [ia-Marcas](https://servico.marcas.ia.inpi.gov.br) (Portaria Normativa INPI/PR nº 106/2026) e [Manual de Marcas](https://manualdemarcas.inpi.gov.br/projects/manual/wiki/Manual_de_Marcas).
 - [Transações do Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) e [testes de regras](https://firebase.google.com/docs/rules/unit-tests).
 
 Confira sempre as fontes vigentes antes de cumprir prazos, emitir taxas ou tomar uma decisão processual.
