@@ -32,6 +32,24 @@ function saveAlertConfig() {
   save();
 }
 
+function deadlineRisk(daysLeft) {
+  if (daysLeft < 0) return "overdue";
+  if (daysLeft === 0) return "today";
+  if (daysLeft <= 2) return "critical";
+  if (daysLeft <= 7) return "warning";
+  return "ok";
+}
+
+function generateGruDueAlertMessage(brand, processLabel, daysLeft) {
+  if (daysLeft < 0) {
+    return `⚠️ GRU VENCIDA! Guia de ${brand} (${processLabel}) venceu há ${Math.abs(daysLeft)} dia(s). Sem pagamento tempestivo no ia-Marcas, o pedido é considerado inexistente (art. 157 da LPI).`;
+  }
+  if (daysLeft === 0) {
+    return `🔴 GRU VENCE HOJE! Guia de ${brand} (${processLabel}) vence hoje. Confira e pague até a data limite.`;
+  }
+  return `🟡 GRU PENDENTE! Guia de ${brand} (${processLabel}) vence em ${daysLeft} dia(s).`;
+}
+
 /**
  * Verifica processos com prazos próximos e gera alertas
  * @returns {Array} Lista de alertas gerados
@@ -88,6 +106,30 @@ function checkUpcomingAlerts() {
           message: generateLegalAlertMessage(process, daysLeft, risk)
         });
       }
+    }
+  });
+
+  (data.financial?.grus || []).forEach(gru => {
+    if (gru.status !== "pending" || !gru.dueDate) return;
+    if (alertConfig().processIds.length > 0 && !alertConfig().processIds.includes(gru.processId)) return;
+    const daysLeft = daysUntil(gru.dueDate);
+    const risk = deadlineRisk(daysLeft);
+    if (ALERT_THRESHOLDS.includes(daysLeft) || risk !== "ok") {
+      const linked = data.processes.find(p => p.id === gru.processId);
+      const brand = linked?.brand || gru.description || "GRU pendente";
+      const processLabel = linked ? `Processo ${linked.number || "pré-depósito"} · Classe ${linked.classes || "N/A"}` : "Processo não identificado";
+      alerts.push({
+        type: "gru_due",
+        gruId: gru.id,
+        processId: gru.processId || gru.id,
+        brand,
+        client: client(gru.clientId || linked?.clientId).name,
+        deadline: gru.dueDate,
+        daysLeft,
+        risk,
+        action: `Pagar GRU pendente (${processLabel})`,
+        message: generateGruDueAlertMessage(brand, processLabel, daysLeft)
+      });
     }
   });
 
@@ -212,9 +254,13 @@ function renderAlertsPanel() {
     ok: "green"
   };
 
+  const typeLabel = type => ({ internal: "Interno", legal: "Legal", gru_due: "Vencimento GRU" })[type] || "Prazo";
+
   return `
     <div class="alert-grid" style="margin-top: 15px;">
-      ${alerts.slice(0, 6).map(alert => `
+      ${alerts.slice(0, 6).map(alert => {
+        const alertKey = `${escapeHtml(alert.gruId || alert.processId)}:${alert.type}`;
+        return `
         <article class="alert-card ${riskTone[alert.risk] || 'gray'}">
           <div>
             <span class="badge ${riskTone[alert.risk] || 'gray'}">${alert.risk === "overdue" ? "VENCIDO" : alert.daysLeft + "d"}</span>
@@ -222,13 +268,13 @@ function renderAlertsPanel() {
             <p>${escapeHtml(alert.action)}</p>
           </div>
           <div class="alert-card-dates">
-            <span>${alert.type === "internal" ? "Interno" : "Legal"}: ${formatDate(alert.deadline)}</span>
+            <span>${typeLabel(alert.type)}: ${formatDate(alert.deadline)}</span>
             <span>${escapeHtml(alert.client)}</span>
-            <button class="text-button" data-calendar-alert="${escapeHtml(alert.processId)}:${alert.type}">📅 Google Calendar</button>
-            <button class="text-button" data-copy-alert="${escapeHtml(alert.processId)}:${alert.type}">📋 Copiar</button>
+            <button class="text-button" data-calendar-alert="${alertKey}">📅 Google Calendar</button>
+            <button class="text-button" data-copy-alert="${alertKey}">📋 Copiar</button>
           </div>
-        </article>
-      `).join("")}
+        </article>`;
+      }).join("")}
     </div>
     <div class="notice quiet" style="margin-top: 15px;">
       <strong>Total:</strong> ${alerts.length} alerta(s) |
@@ -244,10 +290,10 @@ function renderAlertsPanel() {
 function bindAlertActions() {
   document.getElementById("request-notification-permission")?.addEventListener("click", requestNotificationPermission);
   document.querySelectorAll("[data-calendar-alert]").forEach(button => {
-    button.addEventListener("click", (event) => {
-      const [processId, type] = button.dataset.calendarAlert.split(":");
+    button.addEventListener("click", () => {
+      const [id, type] = button.dataset.calendarAlert.split(":");
       const alerts = checkUpcomingAlerts();
-      const alert = alerts.find(a => a.processId === processId && a.type === type);
+      const alert = alerts.find(a => (a.gruId || a.processId) === id && a.type === type);
       if (alert) {
         const calendarUrl = generateCalendarLink(alert);
         window.open(calendarUrl, "_blank");
@@ -256,10 +302,10 @@ function bindAlertActions() {
   });
 
   document.querySelectorAll("[data-copy-alert]").forEach(button => {
-    button.addEventListener("click", (event) => {
-      const [processId, type] = button.dataset.copyAlert.split(":");
+    button.addEventListener("click", () => {
+      const [id, type] = button.dataset.copyAlert.split(":");
       const alerts = checkUpcomingAlerts();
-      const alert = alerts.find(a => a.processId === processId && a.type === type);
+      const alert = alerts.find(a => (a.gruId || a.processId) === id && a.type === type);
       if (alert) {
         navigator.clipboard.writeText(alert.message).then(() => {
           window.alert("Alerta copiado para a área de transferência!");

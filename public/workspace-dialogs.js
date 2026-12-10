@@ -51,7 +51,7 @@ export function showDetails(id, onRender) {
     <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--line); display: flex; gap: 8px; flex-wrap: wrap;">
       <button class="primary-button" id="edit-process-btn">✎ Editar</button>
       <button class="danger-button" id="delete-process-btn">Excluir</button>
-      ${item.status === "Preparação" || item.status === "Protocolado" ? `<button class="secondary-button" id="open-gru-modal">🧾 Gerar GRU</button>` : ""}
+      ${["Preparação", "Pagamento pendente", "Protocolado"].includes(item.status) ? `<button class="secondary-button" id="open-gru-modal">🧾 Gerar GRU</button>` : ""}
       <button class="secondary-button" id="open-client-dashboard">Compartilhar acompanhamento por 24h</button><button class="secondary-button" id="revoke-client-links">Revogar links do cliente</button>
       <button class="secondary-button" id="open-report-modal">📄 Gerar Relatório</button>
     </div>`;

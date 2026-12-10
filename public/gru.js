@@ -7,6 +7,7 @@ import { data, client } from "./store.js?v=2026.12.01";
 import { OFFICIAL_FEES, discountAssessment, suggestedDiscountCategory, formatMoney } from "./business.js?v=2026.12.01";
 import { escapeHtml, downloadJson } from "./utils.js?v=2026.12.01";
 
+const IA_MARCAS_URL = "https://servico.marcas.ia.inpi.gov.br";
 const GRU_CODE_MAPPING = {
   preApproved: "389",
   free: "394",
@@ -211,6 +212,8 @@ function renderGRUPanel(process) {
         
         <div class="page-actions" style="margin-top: 15px;">
           <a class="primary-button" href="${escapeHtml(gruDetails.url)}" target="_blank" rel="noreferrer">Emitir GRU no INPI ↗</a>
+          <a class="secondary-button" href="${IA_MARCAS_URL}" target="_blank" rel="noreferrer">Abrir ia-Marcas ↗</a>
+          ${gruDetails.total > 0 && gruDetails.processId ? '<button type="button" class="secondary-button" id="register-pending-gru">Registrar GRU pendente no Financeiro</button>' : ""}
           <button class="secondary-button" id="download-gru-pdf">Baixar resumo HTML</button>
           <button class="secondary-button" id="copy-gru-details">📋 Copiar detalhes</button>
         </div>
@@ -265,5 +268,6 @@ export {
   generateGRUPDF,
   renderGRUPanel,
   GRU_CODE_MAPPING,
-  DISCOUNT_CODE_MAPPING
+  DISCOUNT_CODE_MAPPING,
+  IA_MARCAS_URL
 };

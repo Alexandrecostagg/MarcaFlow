@@ -800,3 +800,54 @@ test('ia-Marcas: CSV com mesma marca e duas classes/números não duplica e GRUs
   assert.match(renderedText, /150,00/);
   assert.throws(() => window.markGRUPaid(gru25.id, ''), /data de pagamento/);
 });
+
+test('atalho de GRU lança pendente com vencimento, alerta até quitação e status Pagamento pendente', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const dueSoon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  store.setData({
+    ...store.data,
+    clients: [{ id: 'c-ia', name: 'Titular IA', discountCategory: 'nao_elegivel' }],
+    processes: [{
+      id: 'p-ia',
+      clientId: 'c-ia',
+      brand: 'MARCA IA',
+      number: '930000010',
+      classes: '35',
+      specificationType: 'preApproved',
+      status: 'Pagamento pendente',
+      flowStage: 'Depósito',
+      nextAction: 'Pagar GRU emitida no ia-Marcas'
+    }],
+    financial: { honorarios: [], faturas: [], grus: [], expenses: [] }
+  });
+  assert.equal(window.flowStageByStatus['Pagamento pendente'], 'Depósito');
+
+  click('[data-view="processes"]');
+  click('.process-row');
+  click('#open-gru-modal');
+  assert.equal(window.view, 'gru');
+  assert.ok(document.querySelector('a[href="https://servico.marcas.ia.inpi.gov.br"]'));
+  click('#register-pending-gru');
+  assert.equal(window.view, 'financial');
+  const created = store.load().financial.grus[0];
+  assert.equal(created.processId, 'p-ia');
+  assert.equal(created.status, 'pending');
+  assert.equal(created.paymentDate, '');
+
+  click(`[data-financial-edit="grus:${created.id}"]`);
+  const form = document.getElementById('financial-entry-form');
+  fill(form, { dueDate: dueSoon });
+  submit(form);
+
+  const alerts = window.checkUpcomingAlerts();
+  const gruAlert = alerts.find(item => item.type === 'gru_due' && item.gruId === created.id);
+  assert.ok(gruAlert);
+  assert.equal(gruAlert.deadline, dueSoon);
+  click('[data-view="alerts"]');
+  assert.match(document.getElementById('app-view').textContent, /Vencimento GRU/);
+
+  window.markGRUPaid(created.id, dueSoon);
+  const afterPay = window.checkUpcomingAlerts().find(item => item.type === 'gru_due' && item.gruId === created.id);
+  assert.equal(afterPay, undefined);
+});

@@ -17,8 +17,15 @@ window.marcaFlowKnowledge = [
     id: "inpi-guia-gru",
     source: "INPI - Guia Básico de Marca",
     url: "https://www.gov.br/inpi/pt-br/servicos/marcas/guia-basico",
-    title: "GRU antes do deposito",
-    text: "Antes de iniciar o pedido de registro de marca, deve-se pagar a GRU. O numero da guia paga e necessario para preencher e enviar o formulario do pedido no e-Marcas."
+    title: "GRU antes ou ao final do pedido",
+    text: "No peticionamento pelo e-Marcas, a GRU deve ser gerada e paga antes de iniciar o pedido. No novo formulário ia-Marcas (Portaria 106/2026), a guia é emitida ao final e deve ser paga até a data de vencimento."
+  },
+  {
+    id: "inpi-ia-marcas-2026",
+    source: "INPI - Guia Rápido ia-Marcas (Portaria 106/2026)",
+    url: "https://servico.marcas.ia.inpi.gov.br",
+    title: "ia-Marcas: classes, processo por classe e pagamento da GRU",
+    text: "No ia-Marcas (Portaria Normativa INPI/PR n. 106/2026), várias classes podem ser selecionadas no mesmo preenchimento, mas o INPI gera um número de pedido e uma GRU próprios para cada classe. Rascunhos ficam salvos por 60 dias. Sem pagamento tempestivo até o vencimento (prorrogado ao próximo dia útil se não útil), o pedido é considerado inexistente (art. 157 da LPI)."
   },
   {
     id: "inpi-guia-rpi",
