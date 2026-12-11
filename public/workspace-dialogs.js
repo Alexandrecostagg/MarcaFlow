@@ -1,7 +1,7 @@
 import { data, client, processById, save } from "./store.js?v=2026.12.01";
-import { flowStageByStatus, formatDate, statusTone, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
+import { flowStageByStatus, formatDate, formatMoney, statusTone, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
 import { LIST_PAGE_SIZE } from "./portfolio-list.js?v=2026.12.01";
-import { escapeHtml, openModal, closeModal, guardWorkspaceAction } from "./utils.js?v=2026.12.01";
+import { escapeHtml, openModal, closeModal, guardWorkspaceAction, safeHttpUrl } from "./utils.js?v=2026.12.01";
 import { generateClientLink, revokeClientLinks } from "./client-dashboard.js?v=2026.12.01";
 import { generateProcessReport, saveReportHTML } from "./reports.js?v=2026.12.01";
 import { appState } from "./app-state.js?v=2026.12.01";
@@ -31,6 +31,22 @@ export function showProcessForm(prefill = {}, editingId = null, onNavigate) {
 export function showDetails(id, onRender) {
   const item = processById(id);
   const relatedDocs = data.documents.filter(d => d.processId === id);
+  const cleanNumber = String(item.number || "").replace(/\D/g, "");
+  const relatedMovements = (data.movements || []).filter(m => m.processId === id || (cleanNumber && String(m.processNumber || "").replace(/\D/g, "") === cleanNumber));
+  const relatedGrus = (data.financial?.grus || []).filter(g => g.processId === id);
+  const relatedHonorarios = (data.financial?.honorarios || []).filter(h => h.processId === id);
+  const docHtml = relatedDocs.map(d => {
+    const safeUrl = safeHttpUrl(d.reference);
+    const refPart = safeUrl ? ` · <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer">Abrir link ↗</a>` : d.reference ? ` · ${escapeHtml(d.reference)}` : "";
+    return `<div class="doc-item"><div class="doc-icon">▧</div><div><strong>${escapeHtml(d.name)}</strong><span>${escapeHtml(d.type)} · ${formatDate(d.date)}${refPart}</span>${d.notes ? `<small class="subtle" style="display:block">${escapeHtml(d.notes)}</small>` : ""}</div></div>`;
+  }).join("") || '<span class="subtle">Nenhum documento vinculado.</span>';
+  const movementsHtml = relatedMovements.slice(0, 5).map(m => `<div class="doc-item"><div class="doc-icon">↻</div><div><strong>${escapeHtml(m.rpi || "RPI")} · ${escapeHtml(m.dispatchCode || "Sem código")}</strong><span>${escapeHtml(m.dispatchName || "Despacho")} · ${formatDate(m.publicationDate || m.importedAt)}</span></div></div>`).join("") || '<span class="subtle">Nenhuma movimentação da RPI vinculada.</span>';
+  const financialEntries = [
+    ...relatedGrus.map(g => ({ kind: "GRU", label: g.description || g.code || "GRU", value: g.value, status: g.status === "paid" ? `Paga (${g.paymentDate || "data não informada"})` : g.status === "pending" ? `Pendente${g.dueDate ? ` · vence ${formatDate(g.dueDate)}` : ""}` : "Registrada" })),
+    ...relatedHonorarios.map(h => ({ kind: "Honorário", label: h.description || h.type || "Honorário", value: h.value, status: ({ paid: "Pago", pending: "Pendente", overdue: "Vencido", cancelled: "Cancelado" })[h.status] || "Registrado" }))
+  ];
+  const financialHtml = financialEntries.map(f => `<div class="doc-item"><div class="doc-icon">💰</div><div><strong>${escapeHtml(f.kind)}: ${escapeHtml(f.label)}</strong><span>${formatMoney(f.value)} · ${escapeHtml(f.status)}</span></div></div>`).join("") || '<span class="subtle">Nenhum lançamento financeiro vinculado.</span>';
+
   document.getElementById("detail-content").innerHTML = `<div class="dialog-header"><div><p class="eyebrow">Processo ${escapeHtml(item.number || "em preparação")}</p><h2>${escapeHtml(item.brand)}</h2></div><button class="close-button" id="close-detail" title="Fechar">×</button></div>
     <span class="badge ${statusTone(item.status)}">${escapeHtml(item.status)}</span>
     <div class="detail-grid">
@@ -46,8 +62,12 @@ export function showDetails(id, onRender) {
       <div class="detail-item"><span>Prazo interno</span><strong>${formatDate(item.internalDeadline)}</strong></div>
     </div>
     <p class="detail-notes">${escapeHtml(item.notes || "Sem observações.")}</p>
-    <div class="panel-header"><div><h3>Documentos vinculados</h3><p>${relatedDocs.length} arquivo(s)</p></div></div>
-    <div class="panel-body doc-list">${relatedDocs.map(d => `<div class="doc-item"><div class="doc-icon">▧</div><div><strong>${escapeHtml(d.name)}</strong><span>${escapeHtml(d.type)} · ${formatDate(d.date)}</span></div></div>`).join("") || '<span class="subtle">Nenhum documento vinculado.</span>'}</div>
+    <div class="panel-header"><div><h3>Documentos vinculados</h3><p>${relatedDocs.length} arquivo(s)</p></div><button type="button" class="text-button" id="detail-add-document">＋ Documento</button></div>
+    <div class="panel-body doc-list">${docHtml}</div>
+    <div class="panel-header"><div><h3>Movimentações RPI</h3><p>${relatedMovements.length} despacho(s)</p></div></div>
+    <div class="panel-body doc-list">${movementsHtml}</div>
+    <div class="panel-header"><div><h3>Financeiro do processo</h3><p>${financialEntries.length} lançamento(s)</p></div><button type="button" class="text-button" id="detail-open-financial">Abrir Financeiro →</button></div>
+    <div class="panel-body doc-list">${financialHtml}</div>
     <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--line); display: flex; gap: 8px; flex-wrap: wrap;">
       <button class="primary-button" id="edit-process-btn">✎ Editar</button>
       <button class="danger-button" id="delete-process-btn">Excluir</button>
@@ -57,6 +77,16 @@ export function showDetails(id, onRender) {
     </div>`;
   openModal("detail-modal");
   document.getElementById("close-detail").addEventListener("click", () => closeModal("detail-modal"));
+  document.getElementById("detail-add-document")?.addEventListener("click", () => {
+    closeModal("detail-modal");
+    showDocumentForm({ processId: item.id, date: new Date().toISOString().slice(0, 10) });
+  });
+  document.getElementById("detail-open-financial")?.addEventListener("click", () => {
+    closeModal("detail-modal");
+    appState.view = "financial";
+    Object.assign(appState.financialFilters, { kind: "", status: "", search: item.number || item.brand || "" });
+    onRender();
+  });
   document.getElementById("edit-process-btn").addEventListener("click", () => {
     closeModal("detail-modal");
     showProcessForm(item, item.id, onRender);

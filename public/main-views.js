@@ -6,15 +6,15 @@ import {
   calculateEstimate, filterProcesses, OFFICIAL_FEES
 } from "./business.js?v=2026.12.01";
 import { metric, processTable, deadlineList, alertList, deadlineAlertCards, movementList, knowledgeSources, paginationControls } from "./views.js?v=2026.12.01";
-import { paginate, selectProcesses, selectClients, processCountsByClient } from "./portfolio-list.js?v=2026.12.01";
-import { escapeHtml } from "./utils.js?v=2026.12.01";
+import { paginate, selectProcesses, selectClients, selectDocuments, selectMovements, processCountsByClient } from "./portfolio-list.js?v=2026.12.01";
+import { escapeHtml, safeHttpUrl } from "./utils.js?v=2026.12.01";
 import { agentIntro } from "./agent.js?v=2026.12.01";
 import { INPI_SEARCH_URL } from "./search.js?v=2026.12.01";
 import { alertsView } from "./alerts.js?v=2026.12.01";
 import { renderGRUPanel } from "./gru.js?v=2026.12.01";
 import { petitionsView } from "./petitions.js?v=2026.12.01";
 import { renderSyncPanel } from "./emarcas.js?v=2026.12.01";
-import { financialView, formatProcessOptionLabel } from "./financial.js?v=2026.12.01";
+import { financialView, formatProcessOptionLabel, calculateFinancialTotals } from "./financial.js?v=2026.12.01";
 import { appState } from "./app-state.js?v=2026.12.01";
 
 export const VIEW_TITLES = {
@@ -120,14 +120,18 @@ function dashboard() {
   const registered = data.processes.filter((p) => p.status === "Registrado").length;
   const statusCounts = Object.entries(data.processes.reduce((acc, p) => ({ ...acc, [p.status]: (acc[p.status] || 0) + 1 }), {}));
   const legalAlerts = data.processes.filter((item) => ["overdue", "critical", "warning"].includes(legalRisk(item))).length;
+  const pendingGrus = (data.financial?.grus || []).filter(g => g.status === "pending");
+  const pendingGrusTotal = pendingGrus.reduce((sum, g) => sum + Math.round(Number(g.value || 0) * 100), 0) / 100;
+  const totals = calculateFinancialTotals();
   return `
     <div class="page-head"><div><h2>Operação em um só lugar</h2><p>Acompanhe os pedidos, organize prazos e mantenha a carteira sob controle.</p></div><span class="subtle">Atualizado em ${formatDate(iso())}</span></div>
     <section class="metric-grid">
       ${metric("Processos ativos", active, `${data.processes.length} processos na carteira`, "▤")}
       ${metric("Prazos próximos", alerts.length, "Até 7 dias ou vencidos", "◷")}
       ${metric("Risco legal", legalAlerts, "Prazos legais em alerta", "!")}
-      ${metric("Clientes", data.clients.length, "Titulares cadastrados", "♙")}
-      ${metric("Marcas registradas", registered, "Certificados arquivados", "✓")}
+      ${metric("GRUs pendentes", pendingGrus.length, `${formatMoney(pendingGrusTotal)} a pagar`, "🧾")}
+      ${metric("A receber", formatMoney(totals.honorariosPending), `Honorários pagos: ${formatMoney(totals.honorariosPaid)}`, "💰")}
+      ${metric("Marcas registradas", registered, `${data.clients.length} cliente(s) cadastrado(s)`, "✓")}
     </section>
     <section class="dashboard-grid">
       <div class="stack">
@@ -135,8 +139,8 @@ function dashboard() {
         <article class="panel"><div class="panel-header"><div><h3>Distribuição da carteira</h3><p>Status atuais dos pedidos</p></div></div><div class="panel-body">${statusCounts.map(([status, count]) => `<div class="progress-row"><span>${escapeHtml(status)}</span><div class="bar"><span style="width:${Math.max(8, count / data.processes.length * 100)}%"></span></div><strong>${count}</strong></div>`).join("")}</div></article>
       </div>
       <div class="stack">
-        <article class="panel"><div class="panel-header"><div><h3>Agenda prioritária</h3><p>Prazos internos mais próximos</p></div><button class="text-button" data-go="deadlines">Agenda →</button></div><div class="panel-body timeline">${deadlineList(alerts.slice(0, 4))}</div></article>
-        <article class="panel"><div class="panel-header"><div><h3>Alertas operacionais</h3><p>Itens que pedem atenção</p></div></div><div class="panel-body alert-list">${alertList()}</div></article>
+        <article class="panel"><div class="panel-header"><div><h3>Agenda prioritária</h3><p>Prazos internos e GRUs próximas</p></div><button class="text-button" data-go="deadlines">Agenda →</button></div><div class="panel-body timeline">${deadlineList(alerts.slice(0, 4))}</div></article>
+        <article class="panel"><div class="panel-header"><div><h3>Alertas operacionais</h3><p>Itens que pedem atenção</p></div><button class="text-button" data-go="financial">Financeiro →</button></div><div class="panel-body alert-list">${alertList()}</div></article>
       </div>
     </section>`;
 }
@@ -235,7 +239,9 @@ function clients() {
   const counts = processCountsByClient(data.processes);
   const cards = result.items.map((item) => {
     const count = counts.get(item.id) || 0;
-    return `<article class="client-card"><div class="client-card-top"><div><h3>${escapeHtml(item.name)}</h3><span class="badge gray">${escapeHtml(item.profile)}</span> ${discountStatusBadge(item)}</div><button class="icon-button" title="Editar ou excluir cliente" data-client-edit="${escapeHtml(item.id)}">⋯</button></div><p>${escapeHtml(item.document)}</p><p>${escapeHtml(item.email || "E-mail não informado")}</p><p>${escapeHtml(item.phone || "Telefone não informado")}</p><div class="client-card-footer"><span>${count} processo(s)</span>${count > 0 ? `<button type="button" class="text-button" data-client-report="${escapeHtml(item.id)}">📄 Relatório</button>` : `<span>${escapeHtml(item.contact || "Sem contato")}</span>`}</div></article>`;
+    const portalCount = Array.isArray(item.portalIds) ? item.portalIds.length : 0;
+    const portalBadge = portalCount > 0 ? `<span class="badge blue">${portalCount} link(s)</span>` : "";
+    return `<article class="client-card"><div class="client-card-top"><div><h3>${escapeHtml(item.name)}</h3><span class="badge gray">${escapeHtml(item.profile)}</span> ${discountStatusBadge(item)} ${portalBadge}</div><button class="icon-button" title="Editar ou excluir cliente" data-client-edit="${escapeHtml(item.id)}">⋯</button></div><p>${escapeHtml(item.document)}</p><p>${escapeHtml(item.email || "E-mail não informado")}</p><p>${escapeHtml(item.phone || "Telefone não informado")}</p><div class="client-card-footer"><span>${count} processo(s)</span><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${count > 0 ? `<button type="button" class="text-button" data-client-portal="${escapeHtml(item.id)}">🔗 Portal 24h</button><button type="button" class="text-button" data-client-report="${escapeHtml(item.id)}">📄 Relatório</button>` : `<span>${escapeHtml(item.contact || "Sem contato")}</span>`}${portalCount > 0 ? `<button type="button" class="text-button danger-text" data-client-revoke-portals="${escapeHtml(item.id)}">Revogar (${portalCount})</button>` : ""}</div></div></article>`;
   }).join("");
   return `<div class="page-head"><div><h2>Clientes</h2><p>Titulares e contatos vinculados à carteira.</p></div><button class="primary-button" id="page-new-client"><span>＋</span>Novo cliente</button></div><section class="client-grid">${cards || '<div class="empty">Nenhum cliente encontrado.</div>'}</section>${paginationControls(result, "clients", "clientes")}`;
 }
@@ -258,21 +264,40 @@ function deadlines() {
 }
 
 function documents() {
-  const docs = data.documents.filter((d) => {
-    const process = data.processes.find((p) => p.id === d.processId);
-    return !appState.query || [d.name, d.type, process?.brand].join(" ").toLowerCase().includes(appState.query.toLowerCase());
-  });
-  const rows = docs.map(d => {
-    const process = data.processes.find((p) => p.id === d.processId);
-    return `<tr><td><span class="doc-icon">▧</span></td><td><span class="brand-name">${escapeHtml(d.name)}</span><br><span class="subtle">${escapeHtml(process?.brand || "Sem processo")}</span></td><td>${escapeHtml(d.type)}</td><td>${formatDate(d.date)}</td><td class="doc-actions"><button class="text-button" data-doc-edit="${escapeHtml(d.id)}">Editar</button><button class="text-button danger-text" data-doc-remove="${escapeHtml(d.id)}">Remover</button></td></tr>`;
+  const filtered = selectDocuments(data.documents, data.processes, { query: appState.query, ...appState.documentFilters });
+  const result = paginate(filtered, appState.listPages.documents);
+  appState.listPages.documents = result.page;
+  const docTypes = [...new Set(data.documents.map(d => d.type).filter(Boolean))];
+  const processMap = new Map(data.processes.map(p => [p.id, p]));
+  const rows = result.items.map(d => {
+    const process = processMap.get(d.processId);
+    const safeUrl = safeHttpUrl(d.reference);
+    const refMarkup = safeUrl
+      ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noreferrer">Abrir referência ↗</a>`
+      : d.reference ? `<span class="subtle">${escapeHtml(d.reference)}</span>` : '<span class="subtle">—</span>';
+    return `<tr><td><span class="doc-icon">▧</span></td><td><span class="brand-name">${escapeHtml(d.name)}</span><br><span class="subtle">${escapeHtml(process?.brand || "Sem processo")}${d.notes ? ` · ${escapeHtml(d.notes)}` : ""}</span></td><td>${escapeHtml(d.type)}</td><td>${refMarkup}</td><td>${formatDate(d.date)}</td><td class="doc-actions"><button class="text-button" data-doc-edit="${escapeHtml(d.id)}">Editar</button><button class="text-button danger-text" data-doc-remove="${escapeHtml(d.id)}">Remover</button></td></tr>`;
   }).join("");
-  return `<div class="page-head"><div><h2>Documentos</h2><p>Central de protocolos, GRUs, despachos e certificados.</p></div><button class="secondary-button" id="add-document">＋ Adicionar documento</button></div><article class="panel"><div class="table-wrap"><table><thead><tr><th></th><th>Arquivo / marca</th><th>Tipo</th><th>Data</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">Nenhum documento encontrado.</td></tr>'}</tbody></table></div></article>`;
+  return `<div class="page-head"><div><h2>Documentos</h2><p>Central de protocolos, GRUs, despachos e certificados.</p></div><button class="secondary-button" id="add-document">＋ Adicionar documento</button></div>
+    <article class="panel">
+      <div class="filters"><div class="filter-row">
+        <select id="doc-type-filter" aria-label="Filtrar documentos por tipo"><option value="">Todos os tipos</option>${docTypes.map(type => `<option value="${escapeHtml(type)}" ${appState.documentFilters.type === type ? "selected" : ""}>${escapeHtml(type)}</option>`).join("")}</select>
+        <select id="doc-process-filter" aria-label="Filtrar documentos por processo"><option value="">Todos os processos</option>${data.processes.map(p => `<option value="${escapeHtml(p.id)}" ${appState.documentFilters.processId === p.id ? "selected" : ""}>${escapeHtml(p.brand)} (${escapeHtml(p.number || "Pré-depósito")})</option>`).join("")}</select>
+      </div></div>
+      <div class="table-wrap"><table><thead><tr><th></th><th>Arquivo / marca</th><th>Tipo</th><th>Referência</th><th>Data</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">Nenhum documento encontrado.</td></tr>'}</tbody></table></div>
+      ${paginationControls(result, "documents", "documentos")}
+    </article>`;
 }
 
 function rpi() {
   const latest = data.imports[0];
-  const movements = data.movements.slice(0, 8);
+  const filteredMovements = selectMovements(data.movements, { query: appState.query, ...appState.rpiFilters });
+  const result = paginate(filteredMovements, appState.listPages.movements);
+  appState.listPages.movements = result.page;
+  const rpiOptions = [...new Set(data.movements.map(m => m.rpi).filter(Boolean))];
   const trackedCount = data.processes.filter(item => item.number).length;
+  const importHistory = data.imports.length > 1
+    ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px;"><strong style="font-size:12px">Histórico recente</strong>${data.imports.slice(0, 6).map(item => `<div class="subtle" style="margin-top:4px">${escapeHtml(item.rpi)} · ${formatDate(item.date)} · ${item.matches} na carteira / ${item.movements} despacho(s)</div>`).join("")}</div>`
+    : "";
   return `<div class="page-head"><div><h2>Monitor RPI</h2><p>Importe XML oficial ou relatório JSON gerado pelo robô semanal.</p></div><div class="page-actions"><a class="link-button" href="https://revistas.inpi.gov.br/rpi/" target="_blank" rel="noreferrer">Abrir portal RPI ↗</a><button class="secondary-button" id="import-portfolio"><span>↥</span>Importar carteira</button><button class="secondary-button" id="export-tracked-portfolio"><span>⇩</span>Exportar carteira</button><button class="secondary-button" id="select-monitor-report"><span>↧</span>Importar relatório</button><button class="primary-button" id="select-rpi-file"><span>↥</span>Importar XML</button></div></div>
     <div class="notice">O XML facilita a triagem, mas não substitui a publicação oficial. Antes de cumprir prazo ou tomar decisão processual, confira o PDF da seção V de Marcas no portal da RPI.</div>
     <section class="rpi-grid" style="margin-top:15px">
@@ -280,11 +305,18 @@ function rpi() {
         <article class="panel"><div class="panel-header"><div><h3>Leitura de arquivo</h3><p>Processamento local: nenhum dado é enviado pela internet</p></div></div><div class="panel-body">
           <div class="upload-zone"><div><div class="upload-icon">↥</div><strong>Selecione XML ou relatório do monitor</strong><span>Use RMxxxx.xml do INPI para triagem manual ou relatorios/monitoramento-RPI-xxxx.json gerado pelo robô semanal.</span><div class="upload-actions"><button class="secondary-button" id="upload-monitor-report">Escolher relatório JSON</button><button class="primary-button" id="upload-rpi-file">Escolher arquivo XML</button></div></div></div>
         </div></article>
-        <article class="panel"><div class="panel-header"><div><h3>Movimentações encontradas</h3><p>Despachos recentes vinculados à carteira</p></div></div><div class="panel-body movement-list">${movementList(movements)}</div></article>
+        <article class="panel"><div class="panel-header"><div><h3>Movimentações encontradas</h3><p>${filteredMovements.length} despacho(s) vinculado(s) à carteira</p></div></div>
+          <div class="filters"><div class="filter-row">
+            <select id="rpi-edition-filter" aria-label="Filtrar por edição da RPI"><option value="">Todas as edições</option>${rpiOptions.map(rpiNum => `<option value="${escapeHtml(rpiNum)}" ${appState.rpiFilters.rpi === rpiNum ? "selected" : ""}>${escapeHtml(rpiNum)}</option>`).join("")}</select>
+            <input id="rpi-search-filter" type="search" value="${escapeHtml(appState.rpiFilters.search || "")}" placeholder="Filtrar marca, processo ou código" aria-label="Filtrar movimentações da RPI" />
+          </div></div>
+          <div class="panel-body movement-list">${movementList(result.items)}</div>
+          ${paginationControls(result, "movements", "movimentações")}
+        </article>
       </div>
       <div class="stack">
         <article class="panel"><div class="panel-header"><div><h3>Carteira do robô</h3><p>${trackedCount} processo(s) numerado(s) prontos para monitoramento</p></div></div><div class="panel-body"><div class="notice quiet">A exportação gera o arquivo carteira-monitorada.json com titular, etapa, classes, prazos e último despacho. Use esse arquivo para alimentar a rotina semanal instalada no macOS.</div><button class="secondary-button full-width" id="export-tracked-portfolio-side"><span>⇩</span>Exportar carteira monitorada</button></div></article>
-        <article class="panel"><div class="panel-header"><div><h3>Última importação</h3><p>${latest ? `${escapeHtml(latest.rpi)} · ${formatDate(latest.date)}` : "Nenhum XML processado"}</p></div></div><div class="panel-body">${latest ? `<div class="import-summary"><div><strong>${latest.totalProcesses}</strong><span>Processos no XML</span></div><div><strong>${latest.matches}</strong><span>Na carteira</span></div><div><strong>${latest.movements}</strong><span>Despachos</span></div></div><span class="subtle">${escapeHtml(latest.fileName)}</span>` : '<div class="empty">Importe um XML para iniciar o monitoramento.</div>'}</div></article>
+        <article class="panel"><div class="panel-header"><div><h3>Última importação</h3><p>${latest ? `${escapeHtml(latest.rpi)} · ${formatDate(latest.date)}` : "Nenhum XML processado"}</p></div></div><div class="panel-body">${latest ? `<div class="import-summary"><div><strong>${latest.totalProcesses}</strong><span>Processos no XML</span></div><div><strong>${latest.matches}</strong><span>Na carteira</span></div><div><strong>${latest.movements}</strong><span>Despachos</span></div></div><span class="subtle">${escapeHtml(latest.fileName)}</span>${importHistory}` : '<div class="empty">Importe um XML para iniciar o monitoramento.</div>'}</div></article>
         <article class="panel"><div class="panel-header"><div><h3>Fluxo recomendado</h3><p>Rotina semanal de conferência</p></div></div><div class="panel-body timeline">
           <div class="timeline-item"><div class="timeline-date">1</div><div><strong>Baixar a seção V</strong><span>Obtenha XML e PDF no portal oficial da RPI.</span></div></div>
           <div class="timeline-item"><div class="timeline-date">2</div><div><strong>Importar o XML</strong><span>O painel cruza automaticamente os processos.</span></div></div>
