@@ -14,7 +14,7 @@ import { alertsView } from "./alerts.js?v=2026.12.01";
 import { renderGRUPanel } from "./gru.js?v=2026.12.01";
 import { petitionsView } from "./petitions.js?v=2026.12.01";
 import { renderSyncPanel } from "./emarcas.js?v=2026.12.01";
-import { financialView } from "./financial.js?v=2026.12.01";
+import { financialView, formatProcessOptionLabel } from "./financial.js?v=2026.12.01";
 import { appState } from "./app-state.js?v=2026.12.01";
 
 export const VIEW_TITLES = {
@@ -65,11 +65,15 @@ function antteriorityView() {
 }
 
 function gruView() {
-  const currentGRUProcess = appState.currentGRUProcess;
-  if (!currentGRUProcess) {
+  const currentGRUProcess = appState.currentGRUProcess
+    ? (data.processes.find(p => p.id === appState.currentGRUProcess.id) || appState.currentGRUProcess)
+    : null;
+  const serviceType = appState.currentGRUService === "renovacao" ? "renovacao" : "pedido_registro";
+
+  if (!data.processes.length && !currentGRUProcess) {
     return `
       <div class="page-head"><div><h2>Preparar emissão da GRU</h2><p>Estime a taxa e acesse o portal oficial para emitir a Guia de Recolhimento da União.</p></div></div>
-      <div class="notice">Selecione um processo na lista de Processos para gerar a GRU.</div>
+      <div class="notice">Cadastre ao menos um processo na lista de Processos para preparar a GRU.</div>
       <div class="page-actions" style="margin-top: 15px;">
         <button class="primary-button" data-go="processes">Ir para Processos →</button>
       </div>
@@ -77,19 +81,21 @@ function gruView() {
   }
 
   return `
-    <div class="page-head"><div><h2>Gerar GRU</h2><p>Marca: ${escapeHtml(currentGRUProcess.brand)}</p></div><button class="secondary-button" data-go="processes">← Voltar</button></div>
-    <div class="notice quiet">
-      <strong>Processo:</strong> ${escapeHtml(currentGRUProcess.brand)} | 
-      <strong>Cliente:</strong> ${escapeHtml(client(currentGRUProcess.clientId).name)} | 
+    <div class="page-head"><div><h2>Gerar GRU</h2><p>${currentGRUProcess ? `Marca: ${escapeHtml(currentGRUProcess.brand)}` : "Selecione um processo e o serviço INPI"}</p></div><button class="secondary-button" data-go="processes">← Processos</button></div>
+    <article class="panel"><div class="panel-body"><div class="form-grid">
+      <label><span>Processo da carteira</span><select id="gru-process-select"><option value="">Selecione um processo...</option>${data.processes.map(p => `<option value="${escapeHtml(p.id)}" ${currentGRUProcess?.id === p.id ? "selected" : ""}>${escapeHtml(formatProcessOptionLabel(p))}</option>`).join("")}</select></label>
+      <label><span>Serviço INPI</span><select id="gru-service-select"><option value="pedido_registro" ${serviceType === "pedido_registro" ? "selected" : ""}>Pedido de registro de marca</option><option value="renovacao" ${serviceType === "renovacao" ? "selected" : ""}>Renovação / prorrogação</option></select></label>
+    </div></div></article>
+    ${currentGRUProcess ? `<div class="notice quiet" style="margin-top: 15px;">
+      <strong>Processo:</strong> ${escapeHtml(currentGRUProcess.brand)} |
+      <strong>Cliente:</strong> ${escapeHtml(client(currentGRUProcess.clientId).name)} |
       <strong>Status:</strong> ${escapeHtml(currentGRUProcess.status)}
-    </div>
-    ${renderGRUPanel(currentGRUProcess)}
+    </div>${renderGRUPanel(currentGRUProcess, serviceType)}` : '<div class="empty" style="margin-top: 15px;">Selecione um processo acima para estimar a GRU.</div>'}
     <div id="gru-details-container"></div>
   `;
 }
 
 function searchView() {
-  const latest = data.availabilityChecks[0];
   return `
     <div class="page-head"><div><h2>Busca na carteira</h2><p>Compare com os processos desta conta e complete a pesquisa no portal do INPI.</p></div><a class="link-button" href="${INPI_SEARCH_URL}" target="_blank" rel="noreferrer">Abrir busca oficial ↗</a></div>
     <div class="notice">Esta comparação usa apenas a sua carteira. Depois de pesquisar na base oficial, registre os resultados em Disponibilidade para a triagem de risco.</div>
@@ -103,7 +109,7 @@ function searchView() {
           <button class="primary-button" type="submit">Comparar com a carteira</button>
         </form>
       </div></article>
-      <article class="panel"><div class="panel-header"><div><h3>Resultado da busca</h3><p>Análise de risco e recomendação</p></div></div><div class="panel-body" id="automated-search-result">${latest ? latest.brand ? `Última busca: ${escapeHtml(latest.brand)}` : "" : '<div class="empty">Realize uma busca para ver os resultados.</div>'}</div></article>
+      <article class="panel"><div class="panel-header"><div><h3>Resultado da busca</h3><p>Análise de risco e recomendação</p></div></div><div class="panel-body" id="automated-search-result"><div class="empty">Realize uma busca para ver os resultados.</div></div></article>
     </section>
   `;
 }
@@ -229,7 +235,7 @@ function clients() {
   const counts = processCountsByClient(data.processes);
   const cards = result.items.map((item) => {
     const count = counts.get(item.id) || 0;
-    return `<article class="client-card"><div class="client-card-top"><div><h3>${escapeHtml(item.name)}</h3><span class="badge gray">${escapeHtml(item.profile)}</span> ${discountStatusBadge(item)}</div><button class="icon-button" title="Editar ou excluir cliente" data-client-edit="${escapeHtml(item.id)}">⋯</button></div><p>${escapeHtml(item.document)}</p><p>${escapeHtml(item.email || "E-mail não informado")}</p><p>${escapeHtml(item.phone || "Telefone não informado")}</p><div class="client-card-footer"><span>${count} processo(s)</span><span>${escapeHtml(item.contact || "Sem contato")}</span></div></article>`;
+    return `<article class="client-card"><div class="client-card-top"><div><h3>${escapeHtml(item.name)}</h3><span class="badge gray">${escapeHtml(item.profile)}</span> ${discountStatusBadge(item)}</div><button class="icon-button" title="Editar ou excluir cliente" data-client-edit="${escapeHtml(item.id)}">⋯</button></div><p>${escapeHtml(item.document)}</p><p>${escapeHtml(item.email || "E-mail não informado")}</p><p>${escapeHtml(item.phone || "Telefone não informado")}</p><div class="client-card-footer"><span>${count} processo(s)</span>${count > 0 ? `<button type="button" class="text-button" data-client-report="${escapeHtml(item.id)}">📄 Relatório</button>` : `<span>${escapeHtml(item.contact || "Sem contato")}</span>`}</div></article>`;
   }).join("");
   return `<div class="page-head"><div><h2>Clientes</h2><p>Titulares e contatos vinculados à carteira.</p></div><button class="primary-button" id="page-new-client"><span>＋</span>Novo cliente</button></div><section class="client-grid">${cards || '<div class="empty">Nenhum cliente encontrado.</div>'}</section>${paginationControls(result, "clients", "clientes")}`;
 }
@@ -237,9 +243,18 @@ function clients() {
 function deadlines() {
   const sorted = data.processes.filter(p => p.internalDeadline).sort((a, b) => a.internalDeadline.localeCompare(b.internalDeadline));
   const alerts = sorted.filter((item) => processRisk(item) !== "ok" || legalRisk(item) !== "ok");
-  return `<div class="page-head"><div><h2>Agenda de prazos</h2><p>Datas internas antecipam a entrega e reduzem risco operacional.</p></div></div>
+  const queryText = String(appState.query || "").trim().toLowerCase();
+  const pendingGrus = (data.financial?.grus || [])
+    .filter(gru => gru.status === "pending" && gru.dueDate)
+    .map(gru => ({ gru, process: data.processes.find(p => p.id === gru.processId) || null }))
+    .filter(({ gru, process }) => !queryText || [gru.description, gru.code, process?.brand, process?.number, client(gru.clientId || process?.clientId).name].join(" ").toLowerCase().includes(queryText))
+    .sort((a, b) => a.gru.dueDate.localeCompare(b.gru.dueDate));
+  const gruSection = pendingGrus.length
+    ? `<article class="panel" style="margin-top: 15px;"><div class="panel-header"><div><h3>Vencimentos de GRUs pendentes</h3><p>Guias aguardando pagamento no ia-Marcas / e-INPI</p></div><button type="button" class="text-button" data-go="financial">Financeiro →</button></div><div class="table-wrap"><table><thead><tr><th>Marca / processo</th><th>Descrição</th><th>Valor</th><th>Vencimento</th></tr></thead><tbody>${pendingGrus.map(({ gru, process }) => `<tr><td><strong>${escapeHtml(process?.brand || "GRU pendente")}</strong><br><span class="subtle">${escapeHtml(process ? `Processo ${process.number || "Pré-depósito"} · Classe ${process.classes || "N/A"}` : "Processo não identificado")}</span></td><td>${escapeHtml(gru.description || gru.code || "—")}</td><td>${formatMoney(gru.value)}</td><td class="deadline">${formatDate(gru.dueDate)}</td></tr>`).join("")}</tbody></table></div></article>`
+    : "";
+  return `<div class="page-head"><div><h2>Agenda de prazos</h2><p>Datas internas e vencimentos de GRUs antecipam a entrega e reduzem risco operacional.</p></div></div>
     <section class="alert-grid">${deadlineAlertCards(alerts)}</section>
-    <article class="panel">${processTable(filterProcesses(sorted))}</article>`;
+    <article class="panel">${processTable(filterProcesses(sorted))}</article>${gruSection}`;
 }
 
 function documents() {
