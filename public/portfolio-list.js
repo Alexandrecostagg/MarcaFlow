@@ -27,3 +27,19 @@ export function processCountsByClient(processes) {
   for (const process of processes) counts.set(process.clientId, (counts.get(process.clientId) || 0) + 1);
   return counts;
 }
+
+export function selectDocuments(documents, processes, { query = '', type = '', processId = '' } = {}) {
+  const term = query.trim().toLowerCase();
+  if (!term && !type && !processId) return documents;
+  const processMap = term ? new Map(processes.map(item => [item.id, item])) : null;
+  return documents.filter(doc => (!type || doc.type === type)
+    && (!processId || doc.processId === processId)
+    && (!term || [doc.name, doc.type, doc.reference, doc.notes, processMap.get(doc.processId)?.brand, processMap.get(doc.processId)?.number].join(' ').toLowerCase().includes(term)));
+}
+
+export function selectMovements(movements, { query = '', rpi = '', search = '' } = {}) {
+  const term = (search || query).trim().toLowerCase();
+  if (!term && !rpi) return movements;
+  return movements.filter(item => (!rpi || item.rpi === rpi)
+    && (!term || [item.brand, item.processNumber, item.dispatchCode, item.dispatchName, item.rpi].join(' ').toLowerCase().includes(term)));
+}

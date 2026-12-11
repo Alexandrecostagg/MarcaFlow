@@ -149,4 +149,15 @@ function downloadJson(payload, fileName) {
   URL.revokeObjectURL(url);
 }
 
-export { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, flowStageByStatus, legacyDiscountCategory };
+function safeHttpUrl(value) {
+  const raw = String(value || "").trim();
+  if (!/^https?:\/\//i.test(raw)) return "";
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "";
+  } catch {
+    return "";
+  }
+}
+
+export { escapeHtml, openModal, closeModal, guardWorkspaceAction, stageFormRecord, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate, sanitizeAgentInput, normalizeKey, valueOf, showCloudError, downloadJson, safeHttpUrl, flowStageByStatus, legacyDiscountCategory };

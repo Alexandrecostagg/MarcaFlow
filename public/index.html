@@ -206,6 +206,8 @@
           </label>
           <label><span>Processo</span><select required name="processId" id="document-process-select" aria-label="Processo vinculado"></select></label>
           <label><span>Data</span><input name="date" type="date" aria-label="Data do documento" /></label>
+          <label><span>Referência / URL externa (opcional)</span><input name="reference" maxlength="500" placeholder="https://... ou caminho da pasta" aria-label="Referência ou link do documento" /></label>
+          <label><span>Observações (opcional)</span><input name="notes" maxlength="500" placeholder="Ex.: Protocolo anexado no ia-Marcas" aria-label="Observações do documento" /></label>
         </div>
         <div class="dialog-actions">
           <button type="button" data-close="document-modal" class="secondary-button">Cancelar</button>

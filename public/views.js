@@ -40,9 +40,24 @@ function processTable(items) {
   return `<div class="table-wrap"><table><thead><tr><th>Marca / cliente</th><th>Processo</th><th>Classe</th><th>Etapa</th><th>Status</th><th>Próxima ação</th><th>Prazo interno</th></tr></thead><tbody>${processRows(items)}</tbody></table></div>`;
 }
 
+function pendingGruAlerts() {
+  const processMap = new Map(data.processes.map(p => [p.id, p]));
+  return (data.financial?.grus || [])
+    .filter(gru => gru.status === "pending" && gru.dueDate && daysUntil(gru.dueDate) <= 7)
+    .map(gru => {
+      const linked = processMap.get(gru.processId);
+      return {
+        brand: linked?.brand || gru.description || "GRU pendente",
+        nextAction: `Pagar GRU (${formatMoney(gru.value)})`,
+        internalDeadline: gru.dueDate
+      };
+    });
+}
+
 function deadlineList(items) {
-  if (!items.length) return `<div class="empty">Nenhum prazo próximo.</div>`;
-  return items.map((item) => {
+  const combined = [...items, ...pendingGruAlerts()].sort((a, b) => daysUntil(a.internalDeadline) - daysUntil(b.internalDeadline));
+  if (!combined.length) return `<div class="empty">Nenhum prazo próximo.</div>`;
+  return combined.slice(0, 5).map((item) => {
     const days = daysUntil(item.internalDeadline);
     const label = days < 0 ? `${Math.abs(days)}d atrasado` : days === 0 ? "Hoje" : `${days}d`;
     return `<div class="timeline-item"><div class="timeline-date ${days <= 2 ? "urgent" : ""}">${label}</div><div><strong>${escapeHtml(item.nextAction)}</strong><span>${escapeHtml(item.brand)} · ${formatDate(item.internalDeadline)}</span></div></div>`;
@@ -50,9 +65,9 @@ function deadlineList(items) {
 }
 
 function alertList() {
-  const alerts = urgentProcesses();
+  const alerts = [...urgentProcesses(), ...pendingGruAlerts()].sort((a, b) => daysUntil(a.internalDeadline) - daysUntil(b.internalDeadline));
   if (!alerts.length) return `<div class="empty">Nenhum alerta crítico.</div>`;
-  return alerts.slice(0, 3).map((item) => `<div class="alert-item"><div class="alert-icon">!</div><div><strong>${escapeHtml(item.brand)}</strong><span>${escapeHtml(item.nextAction)} · prazo interno ${formatDate(item.internalDeadline)}</span></div></div>`).join("");
+  return alerts.slice(0, 4).map((item) => `<div class="alert-item"><div class="alert-icon">!</div><div><strong>${escapeHtml(item.brand)}</strong><span>${escapeHtml(item.nextAction)} · prazo ${formatDate(item.internalDeadline)}</span></div></div>`).join("");
 }
 
 function deadlineAlertCards(items) {

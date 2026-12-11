@@ -9,6 +9,7 @@ import { calculateGRUForRegistration, calculateGRUForRenewal, handleDownloadGRUP
 import { showPetitionForm } from "./petitions.js?v=2026.12.01";
 import { addGRU, bindFinancialEvents } from "./financial.js?v=2026.12.01";
 import { generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
+import { generateClientLink, revokeClientLinks } from "./client-dashboard.js?v=2026.12.01";
 import A11y from "./a11y.js?v=2026.12.01";
 import Analytics from "./analytics.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
@@ -114,6 +115,50 @@ function bindViewEvents() {
     save();
     render();
   })));
+  document.querySelectorAll("[data-client-portal]").forEach(btn => btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const link = await generateClientLink(btn.dataset.clientPortal);
+      render();
+      try { await navigator.clipboard.writeText(link); alert("Link copiado! O acompanhamento é uma cópia do status atual, válida por 24 horas."); }
+      catch { window.prompt("Copie o link de acompanhamento (válido por 24 horas):", link); }
+    } catch (error) { alert(error.message); }
+    finally { btn.disabled = false; }
+  }));
+  document.querySelectorAll("[data-client-revoke-portals]").forEach(btn => btn.addEventListener("click", async () => {
+    if (!confirm("Revogar os links de acompanhamento deste cliente?")) return;
+    try { await revokeClientLinks(btn.dataset.clientRevokePortals); render(); alert("Links revogados."); }
+    catch (error) { alert(error.message); }
+  }));
+  document.getElementById("doc-type-filter")?.addEventListener("change", event => {
+    appState.documentFilters.type = event.target.value;
+    appState.listPages.documents = 1;
+    render();
+    document.getElementById("doc-type-filter")?.focus();
+  });
+  document.getElementById("doc-process-filter")?.addEventListener("change", event => {
+    appState.documentFilters.processId = event.target.value;
+    appState.listPages.documents = 1;
+    render();
+    document.getElementById("doc-process-filter")?.focus();
+  });
+  document.getElementById("rpi-edition-filter")?.addEventListener("change", event => {
+    appState.rpiFilters.rpi = event.target.value;
+    appState.listPages.movements = 1;
+    render();
+    document.getElementById("rpi-edition-filter")?.focus();
+  });
+  document.getElementById("rpi-search-filter")?.addEventListener("input", event => {
+    appState.rpiFilters.search = event.target.value;
+    appState.listPages.movements = 1;
+    render();
+    const input = document.getElementById("rpi-search-filter");
+    if (input) {
+      input.focus();
+      const len = input.value.length;
+      input.setSelectionRange?.(len, len);
+    }
+  });
   document.getElementById("status-filter")?.addEventListener("change", applyProcessFilters);
   document.getElementById("stage-filter")?.addEventListener("change", applyProcessFilters);
   document.getElementById("class-filter")?.addEventListener("change", applyProcessFilters);
@@ -150,7 +195,7 @@ function bindShellEvents() {
   document.getElementById("open-process-modal").addEventListener("click", () => showProcessForm({}, null, render));
   document.getElementById("global-search").addEventListener("input", event => {
     appState.query = event.target.value;
-    appState.listPages.clients = appState.listPages.processes = 1;
+    appState.listPages.clients = appState.listPages.processes = appState.listPages.documents = appState.listPages.movements = 1;
     render();
   });
   document.getElementById("notification-button").addEventListener("click", () => { appState.view = "deadlines"; render(); });

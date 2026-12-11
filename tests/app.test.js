@@ -976,6 +976,9 @@ test('GRU seleciona processo e renovação na tela; Financeiro cria fatura multi
   kindFilter.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   assert.match(document.getElementById('app-view').textContent, /Serviço 1/);
   assert.doesNotMatch(document.getElementById('app-view').textContent, /GRU - MARCA REGISTRADA/);
+  const resetFilter = document.getElementById('financial-kind-filter');
+  resetFilter.value = '';
+  resetFilter.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
 
   click('[data-view="clients"]');
   assert.ok(document.querySelector('[data-client-report="c-ux1"]'));
@@ -991,4 +994,144 @@ test('GRU seleciona processo e renovação na tela; Financeiro cria fatura multi
   assert.match(document.getElementById('automated-search-result').textContent, /MARCA REGISTRADA/);
   click('#clear-portfolio-search');
   assert.match(document.getElementById('automated-search-result').textContent, /Realize uma busca/);
+});
+
+test('detalhe do processo e dashboard exibem movimentações, financeiro e referências seguras de documentos', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => {
+    store.setData(previous);
+    store.save();
+    const clearSearch = document.getElementById('financial-search-filter');
+    if (clearSearch) {
+      clearSearch.value = '';
+      clearSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    }
+    window.render();
+  });
+  const dueSoon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  store.setData({
+    ...previous,
+    clients: [{ id: 'det-c1', name: 'Cliente Detalhe' }],
+    processes: [
+      { id: 'det-p1', clientId: 'det-c1', brand: 'MARCA DETALHE', number: '933000001', classes: '35', status: 'Em exame', flowStage: 'Exame', nextAction: 'Acompanhar' },
+      { id: 'det-p2', clientId: 'det-c1', brand: 'OUTRA MARCA', number: '933000002', classes: '42', status: 'Protocolado', flowStage: 'Depósito', nextAction: 'Aguardar' }
+    ],
+    documents: [
+      { id: 'det-d1', processId: 'det-p1', name: 'Comprovante seguro', type: 'GRU', date: '2026-12-01', reference: 'https://exemplo.inpi.local/guia', notes: 'Anexo validado' },
+      { id: 'det-d2', processId: 'det-p1', name: 'Referência bloqueada', type: 'Outro', date: '2026-12-02', reference: 'javascript:alert(1)' }
+    ],
+    movements: [
+      { id: 'det-m1', processId: 'det-p1', processNumber: '933000001', rpi: 'RPI 2891', dispatchCode: 'IPAS009', dispatchName: 'Publicação de pedido', publicationDate: '2026-12-01', tone: 'blue' }
+    ],
+    financial: {
+      honorarios: [{ id: 'det-h1', processId: 'det-p1', clientId: 'det-c1', description: 'Honorário exame', value: 1200, status: 'pending', date: '2026-12-01' }],
+      faturas: [],
+      grus: [{ id: 'det-g1', processId: 'det-p1', clientId: 'det-c1', description: 'GRU Depósito', value: 440, status: 'pending', dueDate: dueSoon, paymentDate: '' }],
+      expenses: []
+    }
+  });
+
+  click('[data-view="dashboard"]');
+  const dashText = document.getElementById('app-view').textContent;
+  assert.match(dashText, /GRUs pendentes/);
+  assert.match(dashText, /440,00/);
+  assert.match(dashText, /1\.200,00/);
+  assert.match(dashText, /Pagar GRU/);
+
+  click('[data-view="processes"]');
+  click('.process-row');
+  const detail = document.getElementById('detail-content');
+  assert.match(detail.textContent, /Publicação de pedido/);
+  assert.match(detail.textContent, /GRU Depósito/);
+  assert.match(detail.textContent, /Honorário exame/);
+  assert.match(detail.textContent, /Anexo validado/);
+  assert.ok(detail.querySelector('a[href="https://exemplo.inpi.local/guia"]'));
+  assert.equal(detail.querySelector('a[href^="javascript:"]'), null);
+
+  click('#detail-add-document');
+  const docForm = document.getElementById('document-form');
+  assert.equal(docForm.elements.processId.value, 'det-p1');
+  fill(docForm, { name: 'Novo despacho', reference: 'https://exemplo.inpi.local/doc', notes: 'Protocolado' });
+  submit(docForm);
+  const createdDoc = store.load().documents.find(d => d.name === 'Novo despacho');
+  assert.equal(createdDoc.reference, 'https://exemplo.inpi.local/doc');
+  assert.equal(createdDoc.notes, 'Protocolado');
+
+  click('[data-view="processes"]');
+  click('.process-row');
+  click('#detail-open-financial');
+  assert.equal(window.view, 'financial');
+  assert.match(document.getElementById('app-view').textContent, /GRU Depósito/);
+});
+
+test('RPI, Documentos paginam/filtram corretamente e Clientes gerencia links do portal', async t => {
+  const previous = structuredClone(store.data);
+  const previousCloud = dom.window.marcaFlowCloud;
+  t.after(() => {
+    store.setData(previous);
+    store.save();
+    dom.window.marcaFlowCloud = previousCloud;
+    window.render();
+  });
+
+  const movements = Array.from({ length: 30 }, (_, idx) => ({
+    id: `mv-${idx}`, processId: 'pg-p1', processNumber: '934000001',
+    rpi: idx < 5 ? 'RPI 2891' : 'RPI 2890', brand: `MARCA MV ${idx}`,
+    dispatchCode: `COD${idx}`, dispatchName: `Despacho ${idx}`, importedAt: '2026-12-01', tone: 'blue'
+  }));
+  const documents = Array.from({ length: 27 }, (_, idx) => ({
+    id: `doc-${idx}`, processId: idx < 3 ? 'pg-p2' : 'pg-p1',
+    name: `Arquivo ${idx}`, type: idx < 3 ? 'Certificado' : 'Protocolo', date: '2026-12-01'
+  }));
+
+  store.setData({
+    ...previous,
+    clients: [{ id: 'pg-c1', name: 'Cliente Portal', document: '11.111.111/0001-11' }],
+    processes: [
+      { id: 'pg-p1', clientId: 'pg-c1', brand: 'MARCA UM', number: '934000001', classes: '35', status: 'Em exame' },
+      { id: 'pg-p2', clientId: 'pg-c1', brand: 'MARCA DOIS', number: '934000002', classes: '42', status: 'Registrado' }
+    ],
+    movements,
+    imports: [
+      { id: 'imp-2', rpi: 'RPI 2891', date: '2026-12-08', fileName: 'RM2891.xml', totalProcesses: 100, matches: 1, movements: 5 },
+      { id: 'imp-1', rpi: 'RPI 2890', date: '2026-12-01', fileName: 'RM2890.xml', totalProcesses: 90, matches: 1, movements: 25 }
+    ],
+    documents
+  });
+
+  click('[data-view="rpi"]');
+  assert.match(document.getElementById('movements-list-summary').textContent, /Mostrando 1–25 de 30 movimentações/);
+  assert.match(document.getElementById('app-view').textContent, /Histórico recente/);
+  click('#movements-page-next');
+  assert.match(document.getElementById('movements-list-summary').textContent, /Mostrando 26–30 de 30 movimentações/);
+  const rpiFilter = document.getElementById('rpi-edition-filter');
+  rpiFilter.value = 'RPI 2891';
+  rpiFilter.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.match(document.getElementById('movements-list-summary').textContent, /Mostrando 1–5 de 5 movimentações/);
+
+  click('[data-view="documents"]');
+  assert.match(document.getElementById('documents-list-summary').textContent, /Mostrando 1–25 de 27 documentos/);
+  click('#documents-page-next');
+  assert.match(document.getElementById('documents-list-summary').textContent, /Mostrando 26–27 de 27 documentos/);
+  const docType = document.getElementById('doc-type-filter');
+  docType.value = 'Certificado';
+  docType.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.match(document.getElementById('documents-list-summary').textContent, /Mostrando 1–3 de 3 documentos/);
+
+  const revokedIds = [];
+  dom.window.marcaFlowCloud = {
+    emulator: true,
+    createClientPortal: async () => ({ id: 'portal-abc', token: 'a'.repeat(64) }),
+    revokeClientPortal: async (id) => { revokedIds.push(id); }
+  };
+  click('[data-view="clients"]');
+  click('[data-client-portal="pg-c1"]');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(store.load().clients[0].portalIds, ['portal-abc']);
+  assert.match(document.getElementById('app-view').textContent, /1 link\(s\)/);
+  click('[data-client-revoke-portals="pg-c1"]');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(revokedIds, ['portal-abc']);
+  assert.deepEqual(store.load().clients[0].portalIds, []);
+  assert.equal(document.querySelector('[data-client-revoke-portals="pg-c1"]'), null);
 });
