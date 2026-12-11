@@ -21,3 +21,7 @@ backup-private*
 *.receipt.json
 *.uploaded.json
 __pycache__/
+data/
+*.db
+*.db-wal
+*.db-shm

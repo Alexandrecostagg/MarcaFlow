@@ -23,7 +23,9 @@
     "dev:emulators": "firebase emulators:start --only auth,firestore --project demo-marcaflow",
     "dev:homologation": "node scripts/serve.js --emulators",
     "test:auth": "firebase emulators:exec --only auth,firestore --project demo-marcaflow \"node --test tests/auth-homologation.mjs\"",
-    "test:toolchain": "node --test tests/toolchain.mjs"
+    "test:toolchain": "node --test tests/toolchain.mjs",
+    "inpi:ingest": "python3 services/inpi-index/ingest.py",
+    "inpi:service": "BIND_HOST=127.0.0.1 PORT=8080 INPI_DB_PATH=data/inpi-index.db INPI_DOWNLOAD_DIR=importacoes ENABLE_RPI_WATCHER=true python3 services/inpi-index/server.py"
   },
   "keywords": [
     "marca",
