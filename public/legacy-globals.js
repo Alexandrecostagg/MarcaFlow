@@ -5,7 +5,7 @@ import { checkUpcomingAlerts, renderAlertsPanel, alertsView, requestNotification
 import { calculateGRUForRegistration, calculateGRUForRenewal, renderGRUPanel, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
 import { analyzeAllAgainstTarget, renderAnteriorityReport } from "./antteriority.js?v=2026.12.01";
 import { petitionsView, showPetitionForm, handlePetitionSubmit } from "./petitions.js?v=2026.12.01";
-import { generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink } from "./client-dashboard.js?v=2026.12.01";
+import { generateClientLink } from "./client-dashboard.js?v=2026.12.01";
 import { syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus } from "./emarcas.js?v=2026.12.01";
 import { addHonorario, addFatura, addGRU, addGRUPaid, markGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData } from "./financial.js?v=2026.12.01";
 import { generateProcessReport, generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
@@ -19,7 +19,7 @@ export function registerLegacyGlobals(renderFn) {
     calculateGRUForRegistration, calculateGRUForRenewal, renderGRUPanel, handleDownloadGRUPDF, handleCopyGRUDetails,
     analyzeAllAgainstTarget, renderAnteriorityReport,
     petitionsView, showPetitionForm, handlePetitionSubmit,
-    generateClientToken, validateClientToken, getClientProcesses, renderClientDashboard, generateClientLink,
+    generateClientLink,
     syncWithEMarcas, renderSyncPanel, handleFullSync, handleIncrementalSync, handleSyncStatus,
     addHonorario, addFatura, addGRU, addGRUPaid, markGRUPaid, addExpense, calculateFinancialTotals, renderFinancialPanel, financialView, exportFinancialData,
     generateProcessReport, generateClientSummaryReport, saveReportHTML,
