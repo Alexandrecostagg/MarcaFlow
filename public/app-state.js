@@ -13,7 +13,9 @@ export const appState = {
   processFilters: { status: "", stage: "", className: "" },
   financialFilters: { kind: "", status: "", search: "" },
   documentFilters: { type: "", processId: "" },
-  rpiFilters: { rpi: "", search: "" }
+  rpiFilters: { rpi: "", search: "" },
+  inpiServiceStatus: null,
+  remoteRpiSyncing: false
 };
 
 /** Reinicia estado transitório de telas e formulários na troca de conta. */
@@ -30,6 +32,8 @@ export function resetAccountUiState(user) {
   appState.listPages.processes = 1;
   appState.listPages.documents = 1;
   appState.listPages.movements = 1;
+  appState.inpiServiceStatus = null;
+  appState.remoteRpiSyncing = false;
   Object.assign(appState.processFilters, { status: "", stage: "", className: "" });
   Object.assign(appState.financialFilters, { kind: "", status: "", search: "" });
   Object.assign(appState.documentFilters, { type: "", processId: "" });

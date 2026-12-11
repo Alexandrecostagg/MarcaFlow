@@ -84,7 +84,7 @@ function deadlineAlertCards(items) {
 
 function movementList(items) {
   if (!items.length) return `<div class="empty">Nenhuma movimentação importada.</div>`;
-  return items.map(item => `<div class="movement"><div class="movement-top"><strong>${escapeHtml(item.brand)}</strong><span class="badge ${escapeHtml(item.tone)}">${escapeHtml(item.rpi)}</span></div><span>${escapeHtml(item.dispatchName)}</span><span>${escapeHtml(item.processNumber)} · importado em ${formatDate(item.importedAt)}</span><div class="movement-footer"><div class="movement-code">${escapeHtml(item.dispatchCode)}</div><button class="text-button" data-copy-client-update="${escapeHtml(item.id)}">Copiar atualização ao cliente</button></div></div>`).join("");
+  return items.map(item => `<div class="movement"><div class="movement-top"><strong>${escapeHtml(item.brand)}</strong><span class="badge ${escapeHtml(item.tone)}">${escapeHtml(item.rpi)}</span></div><span>${escapeHtml(item.dispatchName)}</span><span>${escapeHtml(item.processNumber)} · importado em ${formatDate(item.importedAt)}</span>${item.complementaryText ? `<span class="subtle">${escapeHtml(item.complementaryText)}</span>` : ""}<div class="movement-footer"><div class="movement-code">${escapeHtml(item.dispatchCode)}</div><button class="text-button" data-copy-client-update="${escapeHtml(item.id)}">Copiar atualização ao cliente</button></div></div>`).join("");
 }
 
 function knowledgeSources() {

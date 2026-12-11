@@ -16,8 +16,32 @@ const INPI_API_BASE = "https://busca.inpi.gov.br/svc";
  * @param {string[]} classes - Classes de Nice pretendidas
  * @returns {Promise<Array>} Lista de marcas encontradas
  */
-async function searchINPI() {
-  throw new Error("Consulta automática ao INPI ainda não conectada. Use a busca oficial e registre os resultados em Disponibilidade.");
+async function searchINPI(brand = "", classes = [], number = "") {
+  const token = await window.marcaFlowCloud?.getIdToken?.();
+  if (!token) {
+    throw new Error("Entre na sua conta para consultar o serviço próprio de índice INPI.");
+  }
+  const response = await fetch("/api/inpi-search", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ brand, classes, number, limit: 30 })
+  }).catch(() => null);
+  if (!response) {
+    throw new Error("Serviço próprio INPI indisponível. Use a comparação local ou o pePI oficial.");
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.fallback) {
+    throw new Error(payload.error || "Consulta ao índice próprio INPI indisponível neste ambiente.");
+  }
+  return (payload.results || []).map((item, index) => ({
+    id: item.number || `idx-${index}`,
+    number: item.number || "",
+    brand: item.brand || "",
+    classes: parseClasses(item.classes),
+    status: item.lastDispatchName || item.status || "Indexado",
+    owner: item.holders || "",
+    lastRpi: item.lastRpi || payload.lastRpi || ""
+  }));
 }
 
 async function searchPortfolio(brand, classes = []) {
@@ -172,12 +196,12 @@ function getRecommendation(riskCounts) {
  * @param {Object} analysis - Análise dos resultados
  * @returns {string} HTML do relatório
  */
-function renderSearchReport(analysis) {
+function renderSearchReport(analysis, sourceLabel = "Comparação com a carteira") {
   const tone = { Alto: "red", Médio: "amber", Baixo: "green" };
 
   return `
     <div class="proposal-summary">
-      <span class="badge violet">Comparação com a carteira</span>
+      <span class="badge violet">${escapeHtml(sourceLabel)}</span>
       <h3>${escapeHtml(analysis.brand)}</h3>
       <p class="subtle">Classes: ${escapeHtml(analysis.classes.join(", "))}</p>
       
@@ -219,8 +243,18 @@ function renderSearchReport(analysis) {
  */
 function handleAutomatedSearch(event) {
   event.preventDefault();
-  const formData = new FormData(event.currentTarget);
-  const brand = formData.get("brand");
+  runPortfolioOrRemoteSearch(event.currentTarget, { remote: false });
+}
+
+function handleOwnInpiSearch() {
+  const searchForm = document.getElementById("automated-search-form");
+  if (!searchForm) return;
+  runPortfolioOrRemoteSearch(searchForm, { remote: true });
+}
+
+function runPortfolioOrRemoteSearch(searchForm, { remote = false } = {}) {
+  const formData = new FormData(searchForm);
+  const brand = String(formData.get("brand") || "").trim();
   const classesText = formData.get("classes");
   const classes = parseClasses(classesText);
 
@@ -229,18 +263,19 @@ function handleAutomatedSearch(event) {
     return;
   }
 
-  const searchForm = document.getElementById("automated-search-form");
   const resultContainer = document.getElementById("automated-search-result");
-
   if (resultContainer) {
-    resultContainer.innerHTML = '<div class="empty">Comparando com a carteira deste usuário...</div>';
+    resultContainer.innerHTML = `<div class="empty">${remote ? "Consultando índice próprio INPI..." : "Comparando com a carteira deste usuário..."}</div>`;
   }
 
-  searchPortfolio(brand, classes)
+  const runner = remote ? searchINPI(brand, classes) : searchPortfolio(brand, classes);
+  const sourceLabel = remote ? "Índice próprio INPI" : "Comparação com a carteira";
+
+  runner
     .then(results => {
       const analysis = analyzeResults(brand, classes, results);
       if (resultContainer) {
-        resultContainer.innerHTML = renderSearchReport(analysis);
+        resultContainer.innerHTML = renderSearchReport(analysis, sourceLabel);
         resultContainer.querySelectorAll("[data-go]").forEach(button => {
           button.addEventListener("click", () => {
             window.view = button.dataset.go;
@@ -259,7 +294,7 @@ function handleAutomatedSearch(event) {
         resultContainer.innerHTML = `
           <div class="notice">
             <strong>Erro na busca:</strong> ${escapeHtml(error.message)}
-            <p class="subtle">Tente novamente ou utilize a busca oficial diretamente no INPI.</p>
+            <p class="subtle">Tente a comparação na carteira ou utilize a busca oficial diretamente no pePI.</p>
           </div>
         `;
       }
@@ -275,5 +310,6 @@ export {
   analyzeResults,
   renderSearchReport,
   handleAutomatedSearch,
+  handleOwnInpiSearch,
   INPI_SEARCH_URL
 };

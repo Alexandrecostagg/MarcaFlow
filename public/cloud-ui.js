@@ -1,7 +1,7 @@
 import { data, ensureCollections, iso, workspaceSession, legacyWorkspace } from "./store.js?v=2026.12.01";
 import { V2_RECOMMENDED_BYTES } from "./workspace.js?v=2026.12.01";
 import { escapeHtml, openModal, closeModal, guardWorkspaceAction, downloadJson } from "./utils.js?v=2026.12.01";
-import { importPortfolio, importMonitorReportJson, importRpiXml } from "./imports.js?v=2026.12.01";
+import { importPortfolio, importMonitorReportJson, importRpiXml, syncWithOwnRpiService } from "./imports.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
 import { appState, resetAccountUiState } from "./app-state.js?v=2026.12.01";
 
@@ -62,7 +62,7 @@ export function updateCloudUi() {
 }
 
 /** Limpa os formulários abertos e carrega a sessão correspondente à conta informada. */
-export async function changeAccount(user) {
+export async function changeAccount(user, onRender = () => window.render?.()) {
   resetAccountUiState(user);
   document.getElementById("global-search").value = "";
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
@@ -70,6 +70,9 @@ export async function changeAccount(user) {
   await workspaceSession.start(user?.uid || null);
   if (workspaceSession.ready) Backup.checkAndBackup();
   updateCloudUi();
+  if (user?.uid && workspaceSession.ready) {
+    void syncWithOwnRpiService({ automatic: true, onRender });
+  }
 }
 
 function bindWorkspaceImport(id, importFile, errorMessage) {

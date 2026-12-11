@@ -3,6 +3,7 @@ import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
 import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate } from "./utils.js?v=2026.12.01";
 import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
 import { openModal, closeModal } from "./utils.js?v=2026.12.01";
+import { appState } from "./app-state.js?v=2026.12.01";
 
 const dispatchRule = {
   check(name) {
@@ -141,8 +142,7 @@ function importPortfolio(text, fileName) {
   alert(`${records.length} processo(s) importado(s). Revise os campos de prazo e a publicação oficial da RPI antes de qualquer providência.`);
 }
 
-function importMonitorReportJson(jsonText, fileName) {
-  const report = validateMonitorReport(jsonText);
+function applyValidatedMonitorReport(report, { fileName = "", source = "monitor-json", silent = false } = {}) {
   const tracked = new Map(data.processes.filter(p => p.number).map(p => [p.number.replace(/\D/g, ""), p]));
   let matches = 0;
   let found = 0;
@@ -155,15 +155,15 @@ function importMonitorReportJson(jsonText, fileName) {
     if (data.movements.some(item => item.id === id)) return;
     const incomingDate = movement.publicationDate || report.publicationDate;
     if (!process.lastPublicationDate || incomingDate >= process.lastPublicationDate) {
-    process.status = movement.status || process.status;
-    process.flowStage = movement.flowStage || process.flowStage;
-    process.nextAction = movement.nextAction || process.nextAction;
-    process.lastRpi = `RPI ${report.rpi || movement.rpi || ""}`.trim();
-    process.lastDispatchCode = movement.dispatchCode || process.lastDispatchCode;
-    process.lastDispatchName = movement.dispatchName || process.lastDispatchName;
-    process.lastPublicationDate = movement.publicationDate || report.publicationDate || process.lastPublicationDate;
-    process.legalDeadline = movement.legalDeadline || process.legalDeadline;
-    process.internalDeadline = movement.internalDeadline || process.internalDeadline;
+      process.status = movement.status || process.status;
+      process.flowStage = movement.flowStage || process.flowStage;
+      process.nextAction = movement.nextAction || process.nextAction;
+      process.lastRpi = `RPI ${report.rpi || movement.rpi || ""}`.trim();
+      process.lastDispatchCode = movement.dispatchCode || process.lastDispatchCode;
+      process.lastDispatchName = movement.dispatchName || process.lastDispatchName;
+      process.lastPublicationDate = movement.publicationDate || report.publicationDate || process.lastPublicationDate;
+      process.legalDeadline = movement.legalDeadline || process.legalDeadline;
+      process.internalDeadline = movement.internalDeadline || process.internalDeadline;
     }
     data.movements.unshift({
       id,
@@ -175,6 +175,7 @@ function importMonitorReportJson(jsonText, fileName) {
       brand: process.brand,
       dispatchCode: movement.dispatchCode || "Sem código",
       dispatchName: movement.dispatchName || "Despacho sem nome",
+      complementaryText: movement.complementaryText || "",
       tone: severityTone(movement.severity)
     });
     found += 1;
@@ -184,17 +185,93 @@ function importMonitorReportJson(jsonText, fileName) {
     rpi: `RPI ${report.rpi || ""}`.trim(),
     date: report.publicationDate || iso(),
     importedAt: iso(),
-    fileName,
+    fileName: fileName || `RPI-${report.rpi}`,
     totalProcesses: report.totalProcesses || 0,
     matches,
     movements: found,
     sourceSha256: report.sourceSha256 || "",
-    source: "monitor-json"
+    source,
+    collisions: Array.isArray(report.collisions) ? report.collisions.slice(0, 50) : [],
+    aiAnalysis: report.aiAnalysis && typeof report.aiAnalysis === "object" ? report.aiAnalysis : null
   });
+  Object.assign(appState.rpiFilters, { rpi: "", search: "" });
+  appState.listPages.movements = 1;
   save();
-  window.view = "rpi";
-  window.render();
-  alert(`${found} novo(s) despacho(s) importado(s) do relatório para ${matches} processo(s) da carteira.`);
+  if (!silent) {
+    window.view = "rpi";
+    window.render();
+    alert(`${found} novo(s) despacho(s) importado(s) do relatório para ${matches} processo(s) da carteira.`);
+  }
+  return { matches, found };
+}
+
+function importMonitorReportJson(jsonText, fileName) {
+  const report = validateMonitorReport(jsonText);
+  return applyValidatedMonitorReport(report, { fileName, source: "monitor-json", silent: false });
+}
+
+function applyRemoteRpiAnalysis(rawReport, options = {}) {
+  const report = validateMonitorReport(JSON.stringify(rawReport));
+  return applyValidatedMonitorReport(report, {
+    fileName: `servico-inpi-RPI-${report.rpi}.json`,
+    source: "own-inpi-service",
+    silent: Boolean(options.silent)
+  });
+}
+
+async function syncWithOwnRpiService({ syncFirst = false, automatic = false, onRender = () => {} } = {}) {
+  const token = await window.marcaFlowCloud?.getIdToken?.();
+  if (!token) {
+    appState.inpiServiceStatus = { configured: false, ok: false };
+    return null;
+  }
+  const statusRes = await fetch("/api/inpi-monitor", {
+    headers: { authorization: `Bearer ${token}` }
+  }).catch(() => null);
+  if (!statusRes || !statusRes.ok) return null;
+  const status = await statusRes.json().catch(() => null);
+  appState.inpiServiceStatus = status;
+  if (!status?.configured || (!status.ok && !syncFirst)) {
+    onRender();
+    return status;
+  }
+
+  const normalizedLastRpi = `RPI ${status.lastRpi || ""}`.trim();
+  const alreadyHasLatest = Boolean(status.lastRpi) && data.imports.some(imp => imp.rpi === normalizedLastRpi || imp.rpi === String(status.lastRpi));
+  if (automatic && (alreadyHasLatest || !data.processes.length || ["unsaved", "conflict", "error"].includes(workspaceSession.status))) {
+    return status;
+  }
+
+  appState.remoteRpiSyncing = true;
+  if (!automatic) onRender();
+  try {
+    const analyzeRes = await fetch("/api/inpi-monitor", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        syncFirst,
+        processes: data.processes.map(p => ({
+          id: p.id,
+          number: p.number || "",
+          brand: p.brand || "",
+          classes: p.classes || "",
+          status: p.status || "",
+          flowStage: p.flowStage || "",
+          nextAction: p.nextAction || "",
+          owner: p.owner || ""
+        }))
+      })
+    }).catch(() => null);
+    if (!analyzeRes) throw new Error("Serviço próprio INPI indisponível.");
+    const report = await analyzeRes.json().catch(() => ({}));
+    if (!analyzeRes.ok || report.fallback) throw new Error(report.error || "Não foi possível analisar a última RPI.");
+    appState.inpiServiceStatus = { ...appState.inpiServiceStatus, configured: true, ok: true, lastRpi: report.rpi, lastPublicationDate: report.publicationDate };
+    applyRemoteRpiAnalysis(report, { silent: true });
+    onRender();
+    return report;
+  } finally {
+    appState.remoteRpiSyncing = false;
+  }
 }
 
 function importRpiXml(xmlText, fileName) {
@@ -216,6 +293,7 @@ function importRpiXml(xmlText, fileName) {
     node.querySelectorAll(":scope > despachos > despacho").forEach(dispatch => {
       const dispatchName = dispatch.getAttribute("nome") || "Despacho sem nome";
       const dispatchCode = dispatch.getAttribute("codigo") || "Sem código";
+      const complementaryText = (dispatch.querySelector("texto-complementar")?.textContent || "").replace(/\s+/g, " ").trim();
       const movementId = `${rpiNumber}:${number}:${dispatchCode}`;
       if (data.movements.some(item => item.id === movementId)) return;
       const rule = dispatchRule.apply(dispatchName);
@@ -230,11 +308,13 @@ function importRpiXml(xmlText, fileName) {
       if (rule.legalDays) process.legalDeadline = addDays(publicationDate, rule.legalDays);
       if (rule.internalDays) process.internalDeadline = addDays(publicationDate, rule.internalDays);
       }
-      data.movements.unshift({ id: movementId, rpi: `RPI ${rpiNumber}`, publicationDate, importedAt: iso(), processId: process.id, processNumber: number, brand: process.brand, dispatchCode, dispatchName, tone: rule.tone });
+      data.movements.unshift({ id: movementId, rpi: `RPI ${rpiNumber}`, publicationDate, importedAt: iso(), processId: process.id, processNumber: number, brand: process.brand, dispatchCode, dispatchName, complementaryText, tone: rule.tone });
       found += 1;
     });
   });
   data.imports.unshift({ id: crypto.randomUUID(), rpi: `RPI ${rpiNumber}`, date: publicationDate, importedAt: iso(), fileName, totalProcesses: xml.querySelectorAll("processo").length, matches, movements: found });
+  Object.assign(appState.rpiFilters, { rpi: "", search: "" });
+  appState.listPages.movements = 1;
   save();
   window.view = "rpi";
   window.render();
@@ -273,4 +353,4 @@ function exportTrackedPortfolio() {
   downloadJson({ exportedAt: new Date().toISOString(), source: "MarcaFlow", processes }, "carteira-monitorada.json");
 }
 
-export { dispatchRule, severityTone, movementIdFromReport, parseCsv, standardizeImportedProcess, importPortfolio, importMonitorReportJson, importRpiXml, exportTrackedPortfolio };
+export { dispatchRule, severityTone, movementIdFromReport, parseCsv, standardizeImportedProcess, importPortfolio, importMonitorReportJson, applyRemoteRpiAnalysis, syncWithOwnRpiService, importRpiXml, exportTrackedPortfolio };

@@ -106,7 +106,10 @@ function searchView() {
             <label><span>Marca pretendida</span><input required name="brand" placeholder="Ex.: AURORA" /></label>
             <label><span>Classes pretendidas</span><input required name="classes" placeholder="Ex.: 25, 35" /></label>
           </div>
-          <button class="primary-button" type="submit">Comparar com a carteira</button>
+          <div class="page-actions">
+            <button class="primary-button" type="submit">Comparar com a carteira</button>
+            <button class="secondary-button" type="button" id="search-own-inpi-index">Consultar índice próprio INPI</button>
+          </div>
         </form>
       </div></article>
       <article class="panel"><div class="panel-header"><div><h3>Resultado da busca</h3><p>Análise de risco e recomendação</p></div></div><div class="panel-body" id="automated-search-result"><div class="empty">Realize uma busca para ver os resultados.</div></div></article>
@@ -288,6 +291,25 @@ function documents() {
     </article>`;
 }
 
+function rpiServiceStatusText() {
+  const status = appState.inpiServiceStatus;
+  if (appState.remoteRpiSyncing) return "Analisando última RPI no serviço próprio…";
+  if (!status) return "Verificação sob demanda (ou automática após entrar na conta).";
+  if (!status.configured) return "Modo local / serviço próprio INPI ainda não configurado (defina INPI_INDEX_URL no Pages).";
+  if (!status.ok) return status.error || "Serviço próprio INPI configurado, mas temporariamente indisponível.";
+  return `Conectado · Última RPI: ${escapeHtml(status.lastRpi || "nenhuma")} · ${Number(status.totalProcesses || 0)} processo(s) indexado(s)`;
+}
+
+function rpiAiAnalysisCard(latest) {
+  const summary = latest?.aiAnalysis?.summary;
+  const collisions = latest?.collisions || [];
+  if (!summary && !collisions.length) return "";
+  return `<article class="panel"><div class="panel-header"><div><h3>Análise da IA e colidências (${escapeHtml(latest.rpi)})</h3><p>${latest?.aiAnalysis?.fallback ? "Resumo determinístico operacional" : `Modelo: ${escapeHtml(latest?.aiAnalysis?.model || "IA interna")}`}</p></div></div><div class="panel-body">
+    ${summary ? `<div class="notice quiet" style="white-space:pre-line">${escapeHtml(summary)}</div>` : ""}
+    ${collisions.length ? `<div class="candidate-list" style="margin-top:12px">${collisions.slice(0, 8).map(col => `<div class="candidate-item"><div><strong>${escapeHtml(col.candidateBrand)}</strong><span>Proc. ${escapeHtml(col.candidateNumber)} · Classes ${escapeHtml((col.candidateClasses || []).join(", ") || "N/A")}</span><small>Semelhante a: ${escapeHtml(col.targetBrand)} (${Math.round(Number(col.similarity || 0) * 100)}%)</small></div><span class="badge ${col.risk === "Alto" ? "red" : "amber"}">${escapeHtml(col.risk)}</span></div>`).join("")}</div>` : ""}
+  </div></article>`;
+}
+
 function rpi() {
   const latest = data.imports[0];
   const filteredMovements = selectMovements(data.movements, { query: appState.query, ...appState.rpiFilters });
@@ -298,10 +320,12 @@ function rpi() {
   const importHistory = data.imports.length > 1
     ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px;"><strong style="font-size:12px">Histórico recente</strong>${data.imports.slice(0, 6).map(item => `<div class="subtle" style="margin-top:4px">${escapeHtml(item.rpi)} · ${formatDate(item.date)} · ${item.matches} na carteira / ${item.movements} despacho(s)</div>`).join("")}</div>`
     : "";
-  return `<div class="page-head"><div><h2>Monitor RPI</h2><p>Importe XML oficial ou relatório JSON gerado pelo robô semanal.</p></div><div class="page-actions"><a class="link-button" href="https://revistas.inpi.gov.br/rpi/" target="_blank" rel="noreferrer">Abrir portal RPI ↗</a><button class="secondary-button" id="import-portfolio"><span>↥</span>Importar carteira</button><button class="secondary-button" id="export-tracked-portfolio"><span>⇩</span>Exportar carteira</button><button class="secondary-button" id="select-monitor-report"><span>↧</span>Importar relatório</button><button class="primary-button" id="select-rpi-file"><span>↥</span>Importar XML</button></div></div>
+  return `<div class="page-head"><div><h2>Monitor RPI</h2><p>Importe XML oficial, relatório JSON ou sincronize direto com seu serviço próprio INPI + IA.</p></div><div class="page-actions"><a class="link-button" href="https://revistas.inpi.gov.br/rpi/" target="_blank" rel="noreferrer">Abrir portal RPI ↗</a><button class="secondary-button" id="import-portfolio"><span>↥</span>Importar carteira</button><button class="secondary-button" id="export-tracked-portfolio"><span>⇩</span>Exportar carteira</button><button class="secondary-button" id="select-monitor-report"><span>↧</span>Importar relatório</button><button class="primary-button" id="select-rpi-file"><span>↥</span>Importar XML</button></div></div>
     <div class="notice">O XML facilita a triagem, mas não substitui a publicação oficial. Antes de cumprir prazo ou tomar decisão processual, confira o PDF da seção V de Marcas no portal da RPI.</div>
+    <article class="panel" style="margin-top:15px"><div class="panel-header"><div><h3>Serviço próprio RPI + IA</h3><p>${rpiServiceStatusText()}</p></div><div class="page-actions"><button type="button" class="secondary-button" id="sync-download-own-rpi" ${appState.remoteRpiSyncing ? "disabled" : ""}>Verificar nova RPI no INPI</button><button type="button" class="primary-button" id="sync-own-rpi" ${appState.remoteRpiSyncing ? "disabled" : ""}>🔄 Buscar e analisar última RPI</button></div></div></article>
     <section class="rpi-grid" style="margin-top:15px">
       <div class="stack">
+        ${rpiAiAnalysisCard(latest)}
         <article class="panel"><div class="panel-header"><div><h3>Leitura de arquivo</h3><p>Processamento local: nenhum dado é enviado pela internet</p></div></div><div class="panel-body">
           <div class="upload-zone"><div><div class="upload-icon">↥</div><strong>Selecione XML ou relatório do monitor</strong><span>Use RMxxxx.xml do INPI para triagem manual ou relatorios/monitoramento-RPI-xxxx.json gerado pelo robô semanal.</span><div class="upload-actions"><button class="secondary-button" id="upload-monitor-report">Escolher relatório JSON</button><button class="primary-button" id="upload-rpi-file">Escolher arquivo XML</button></div></div></div>
         </div></article>
