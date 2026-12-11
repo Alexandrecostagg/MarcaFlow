@@ -206,7 +206,8 @@ function renderSearchReport(analysis) {
       </div>
 
       <div class="page-actions" style="margin-top: 15px;">
-        <button class="secondary-button" data-go="availability">Triar disponibilidade</button>
+        <button type="button" class="secondary-button" data-go="availability">Triar disponibilidade</button>
+        <button type="button" class="secondary-button" id="clear-portfolio-search">Limpar resultado</button>
         <a class="link-button" href="${INPI_SEARCH_URL}" target="_blank" rel="noreferrer">Abrir busca oficial ↗</a>
       </div>
     </div>
@@ -231,7 +232,6 @@ function handleAutomatedSearch(event) {
   const searchForm = document.getElementById("automated-search-form");
   const resultContainer = document.getElementById("automated-search-result");
 
-  if (searchForm) searchForm.style.display = "none";
   if (resultContainer) {
     resultContainer.innerHTML = '<div class="empty">Comparando com a carteira deste usuário...</div>';
   }
@@ -241,12 +241,16 @@ function handleAutomatedSearch(event) {
       const analysis = analyzeResults(brand, classes, results);
       if (resultContainer) {
         resultContainer.innerHTML = renderSearchReport(analysis);
-        // Bind events para botões de ação
         resultContainer.querySelectorAll("[data-go]").forEach(button => {
           button.addEventListener("click", () => {
             window.view = button.dataset.go;
             window.render();
           });
+        });
+        resultContainer.querySelector("#clear-portfolio-search")?.addEventListener("click", () => {
+          searchForm?.reset();
+          resultContainer.innerHTML = '<div class="empty">Realize uma busca para ver os resultados.</div>';
+          searchForm?.elements.brand?.focus();
         });
       }
     })

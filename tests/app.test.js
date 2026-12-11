@@ -851,3 +851,144 @@ test('atalho de GRU lança pendente com vencimento, alerta até quitação e sta
   const afterPay = window.checkUpcomingAlerts().find(item => item.type === 'gru_due' && item.gruId === created.id);
   assert.equal(afterPay, undefined);
 });
+
+test('petições geram todos os 6 modelos sem chaves residuais e pré-preenchem da carteira', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.setData({
+    ...previous,
+    clients: [{ id: 'pet-c1', name: 'Titular Petição Ltda', document: '12.345.678/0001-90' }],
+    processes: [{
+      id: 'pet-p1', clientId: 'pet-c1', brand: 'AURORA LEGAL', number: '930123456',
+      classes: '35, 42', status: 'Registrado', lastRpi: '2891', lastPublicationDate: '2026-10-01', lastDispatchCode: 'IPAS009'
+    }]
+  });
+
+  for (const type of Object.keys(window.PETITION_TYPES)) {
+    const output = window.generatePetition(type, {
+      marca: 'AURORA', processo: '930123456', processo_oposicao: '930123456', classes: '35',
+      opositor: 'Opositor', oposto: 'Oposto', titular: 'Titular', cedente: 'Cedente', cessionario: 'Cessionário',
+      licenciante: 'Licenciante', licenciado: 'Licenciado', fundamentos: 'Texto', indeferimento: 'Indef.',
+      exigencia: 'Exig.', motivo: 'Acordo', valor: '1000', terreno: 'Brasil', prazo: '24 meses'
+    });
+    assert.doesNotMatch(output, /Tipo de petição inválido/);
+    assert.doesNotMatch(output, /\{\{[^}]*\}?/);
+  }
+
+  click('[data-view="petitions"]');
+  click('[data-petition-type="licenciamento"]');
+  const select = document.getElementById('petition-process-select-licenciamento');
+  select.value = 'pet-p1';
+  select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  const form = document.getElementById('petition-form-licenciamento');
+  assert.equal(form.elements.marca.value, 'AURORA LEGAL');
+  assert.equal(form.elements.licenciante.value, 'Titular Petição Ltda');
+  assert.equal(form.elements.cpf_licenciante.value, '12.345.678/0001-90');
+  fill(form, { licenciado: 'Licenciada SA', terreno: 'Brasil', prazo: '12 meses', valor: '5000' });
+  submit(form);
+  const resultText = document.querySelector('#petition-result textarea').value;
+  assert.match(resultText, /CONTRATO PARTICULAR DE LICENCIAMENTO DE USO DE MARCA/);
+  assert.match(resultText, /AURORA LEGAL/);
+  assert.ok(document.getElementById('copy-petition-licenciamento'));
+  assert.ok(document.getElementById('download-petition-licenciamento'));
+});
+
+test('alertas configuram canais/antecedência, exibem mais de 6 itens e GRUs aparecem na Agenda', t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  const daysAhead = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  const processes = Array.from({ length: 8 }, (_, idx) => ({
+    id: `al-p${idx}`, clientId: 'al-c1', brand: `MARCA ALERTA ${idx}`, number: `93100000${idx}`,
+    classes: '35', internalDeadline: daysAhead(idx), status: 'Em exame', nextAction: `Ação ${idx}`
+  }));
+  store.setData({
+    ...previous,
+    clients: [{ id: 'al-c1', name: 'Cliente Alertas' }],
+    processes,
+    financial: {
+      honorarios: [], faturas: [], expenses: [],
+      grus: [{ id: 'al-gru-1', processId: 'al-p0', clientId: 'al-c1', description: 'GRU Agenda', value: 440, status: 'pending', dueDate: daysAhead(3) }]
+    },
+    alertConfig: undefined
+  });
+
+  const timerA = window.startAlertChecker();
+  const timerB = window.startAlertChecker();
+  assert.equal(timerA, timerB);
+
+  click('[data-view="alerts"]');
+  assert.equal(document.querySelectorAll('#app-view .alert-card').length, 9);
+  const configForm = document.getElementById('alert-config-form');
+  configForm.elements.calendar.checked = false;
+  configForm.elements.thresholds.value = '10, 3, 0';
+  submit(configForm);
+  assert.equal(store.load().alertConfig.channels.calendar, false);
+  assert.deepEqual(store.load().alertConfig.thresholds, [10, 3, 0]);
+  assert.equal(document.querySelectorAll('[data-calendar-alert]').length, 0);
+
+  click('[data-view="deadlines"]');
+  const deadlinesText = document.getElementById('app-view').textContent;
+  assert.match(deadlinesText, /Vencimentos de GRUs pendentes/);
+  assert.match(deadlinesText, /GRU Agenda/);
+});
+
+test('GRU seleciona processo e renovação na tela; Financeiro cria fatura multi-item e filtra lançamentos; busca e relatório funcionam', async t => {
+  const previous = structuredClone(store.data);
+  t.after(() => { store.setData(previous); store.save(); window.render(); });
+  store.setData({
+    ...previous,
+    clients: [
+      { id: 'c-ux1', name: 'Titular UX', discountCategory: 'mei' },
+      { id: 'c-ux2', name: 'Outro Cliente', discountCategory: 'nao_elegivel' }
+    ],
+    processes: [
+      { id: 'p-reg', clientId: 'c-ux1', brand: 'MARCA REGISTRADA', number: '932000001', classes: '25, 35', specificationType: 'preApproved', status: 'Registrado', flowStage: 'Registro' }
+    ],
+    financial: { honorarios: [], faturas: [], grus: [], expenses: [] }
+  });
+
+  click('[data-view="gru"]');
+  const procSelect = document.getElementById('gru-process-select');
+  procSelect.value = 'p-reg';
+  procSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.equal(document.getElementById('gru-service-select').value, 'renovacao');
+  assert.match(document.getElementById('app-view').textContent, /880/);
+  click('#register-pending-gru');
+  assert.equal(window.view, 'financial');
+  assert.equal(store.load().financial.grus[0].code, '374');
+
+  click('#add-fatura');
+  let form = document.getElementById('financial-entry-form');
+  fill(form, { clientId: 'c-ux1', description: 'Serviço 1', value: '0.10', date: '2026-12-20', status: 'pending' });
+  click('#add-invoice-item');
+  assert.equal(form.elements.value.readOnly, true);
+  fill(form, { 'invoice-description-1': 'Serviço 2', 'invoice-value-1': '0.20' });
+  form.elements['invoice-value-1'].dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(form.elements.value.value, '0.30');
+  submit(form);
+  const createdInvoice = store.load().financial.faturas[0];
+  assert.equal(createdInvoice.items.length, 2);
+  assert.equal(createdInvoice.total, 0.3);
+  assert.equal(Object.keys(createdInvoice).some(key => key.startsWith('invoice-')), false);
+
+  const kindFilter = document.getElementById('financial-kind-filter');
+  kindFilter.value = 'faturas';
+  kindFilter.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.match(document.getElementById('app-view').textContent, /Serviço 1/);
+  assert.doesNotMatch(document.getElementById('app-view').textContent, /GRU - MARCA REGISTRADA/);
+
+  click('[data-view="clients"]');
+  assert.ok(document.querySelector('[data-client-report="c-ux1"]'));
+  assert.equal(document.querySelector('[data-client-report="c-ux2"]'), null);
+  click('[data-client-report="c-ux1"]');
+
+  click('[data-view="search"]');
+  const searchForm = document.getElementById('automated-search-form');
+  fill(searchForm, { brand: 'MARCA REGISTRADA', classes: '25' });
+  submit(searchForm);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.notEqual(searchForm.style.display, 'none');
+  assert.match(document.getElementById('automated-search-result').textContent, /MARCA REGISTRADA/);
+  click('#clear-portfolio-search');
+  assert.match(document.getElementById('automated-search-result').textContent, /Realize uma busca/);
+});

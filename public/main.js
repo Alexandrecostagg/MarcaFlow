@@ -4,10 +4,11 @@ import { closeModal, guardWorkspaceAction } from "./utils.js?v=2026.12.01";
 import { copyClientUpdate } from "./agent.js?v=2026.12.01";
 import { exportTrackedPortfolio } from "./imports.js?v=2026.12.01";
 import { handleAutomatedSearch } from "./search.js?v=2026.12.01";
-import { bindAlertActions } from "./alerts.js?v=2026.12.01";
-import { calculateGRUForRegistration, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
+import { bindAlertActions, startAlertChecker } from "./alerts.js?v=2026.12.01";
+import { calculateGRUForRegistration, calculateGRUForRenewal, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
 import { showPetitionForm } from "./petitions.js?v=2026.12.01";
 import { addGRU, bindFinancialEvents } from "./financial.js?v=2026.12.01";
+import { generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
 import A11y from "./a11y.js?v=2026.12.01";
 import Analytics from "./analytics.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
@@ -53,22 +54,38 @@ function bindViewEvents() {
   document.querySelectorAll("[data-list-change]").forEach(button => button.addEventListener("click", () => changeListPage(button.dataset.listChange, Number(button.dataset.pageTarget), button.id)));
   document.querySelectorAll("[data-list-page]").forEach(select => select.addEventListener("change", () => changeListPage(select.dataset.listPage, Number(select.value), select.id)));
   document.querySelectorAll("[data-petition-type]").forEach(button => button.addEventListener("click", () => showPetitionForm(button.dataset.petitionType)));
-  if (appState.view === "gru" && appState.currentGRUProcess) {
-    const details = calculateGRUForRegistration(appState.currentGRUProcess);
-    document.getElementById("register-pending-gru")?.addEventListener("click", guardWorkspaceAction(() => {
-      if (details.error || !(details.total > 0) || !details.processId) return;
-      addGRU(details.processId, {
-        code: details.code,
-        description: `GRU - ${details.brand}${details.classes?.length ? ` (Classe ${details.classes.join(", ")})` : ""}`,
-        value: details.total,
-        status: "pending"
-      });
-      alert("GRU registrada como pendente no Financeiro. Informe a data de pagamento quando quitada.");
-      appState.view = "financial";
+  if (appState.view === "gru") {
+    document.getElementById("gru-process-select")?.addEventListener("change", event => {
+      const selected = data.processes.find(p => p.id === event.target.value) || null;
+      appState.currentGRUProcess = selected;
+      appState.currentGRUService = selected && (selected.status === "Registrado" || selected.flowStage === "Renovação")
+        ? "renovacao"
+        : "pedido_registro";
       render();
-    }));
-    document.getElementById("download-gru-pdf")?.addEventListener("click", () => handleDownloadGRUPDF(details));
-    document.getElementById("copy-gru-details")?.addEventListener("click", () => handleCopyGRUDetails(details));
+    });
+    document.getElementById("gru-service-select")?.addEventListener("change", event => {
+      appState.currentGRUService = event.target.value === "renovacao" ? "renovacao" : "pedido_registro";
+      render();
+    });
+    if (appState.currentGRUProcess) {
+      const details = appState.currentGRUService === "renovacao"
+        ? calculateGRUForRenewal(appState.currentGRUProcess)
+        : calculateGRUForRegistration(appState.currentGRUProcess);
+      document.getElementById("register-pending-gru")?.addEventListener("click", guardWorkspaceAction(() => {
+        if (details.error || !(details.total > 0) || !details.processId) return;
+        addGRU(details.processId, {
+          code: details.code,
+          description: `GRU - ${details.brand}${details.classes?.length ? ` (Classe ${details.classes.join(", ")})` : ""}`,
+          value: details.total,
+          status: "pending"
+        });
+        alert("GRU registrada como pendente no Financeiro. Informe a data de pagamento quando quitada.");
+        appState.view = "financial";
+        render();
+      }));
+      document.getElementById("download-gru-pdf")?.addEventListener("click", () => handleDownloadGRUPDF(details));
+      document.getElementById("copy-gru-details")?.addEventListener("click", () => handleCopyGRUDetails(details));
+    }
   }
   if (appState.view === "alerts") bindAlertActions();
   document.getElementById("antteriority-form")?.addEventListener("submit", handleAntterioritySearch);
@@ -80,6 +97,16 @@ function bindViewEvents() {
   document.getElementById("page-new-client")?.addEventListener("click", () => showClientForm());
   document.getElementById("add-document")?.addEventListener("click", () => showDocumentForm());
   document.querySelectorAll("[data-client-edit]").forEach(btn => btn.addEventListener("click", () => showClientForm(data.clients.find(c => c.id === btn.dataset.clientEdit))));
+  document.querySelectorAll("[data-client-report]").forEach(btn => btn.addEventListener("click", () => {
+    const owner = data.clients.find(c => c.id === btn.dataset.clientReport);
+    if (!owner) return;
+    const html = generateClientSummaryReport(owner.id);
+    if (!html || !html.startsWith("\n    <!DOCTYPE html") && !html.includes("<!DOCTYPE html")) {
+      alert(html || "Nenhum processo encontrado para este cliente.");
+      return;
+    }
+    saveReportHTML(html, `resumo-${owner.name.toLowerCase().replace(/[^a-z0-9]+/gi, "-")}-${Date.now()}.html`);
+  }));
   document.querySelectorAll("[data-doc-edit]").forEach(btn => btn.addEventListener("click", () => showDocumentForm(data.documents.find(d => d.id === btn.dataset.docEdit))));
   document.querySelectorAll("[data-doc-remove]").forEach(btn => btn.addEventListener("click", guardWorkspaceAction(() => {
     if (!confirm("Remover este documento?")) return;
@@ -157,6 +184,7 @@ bindWorkspaceDialogs({ onRender: render });
 
 ensureCollections();
 render();
+startAlertChecker();
 A11y.init();
 A11y.addAriaLabels();
 A11y.enableKeyboardShortcuts();

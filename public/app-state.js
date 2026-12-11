@@ -8,8 +8,10 @@ export const appState = {
   editingClientId: null,
   editingDocumentId: null,
   currentGRUProcess: null,
+  currentGRUService: "pedido_registro",
   listPages: { clients: 1, processes: 1 },
-  processFilters: { status: "", stage: "", className: "" }
+  processFilters: { status: "", stage: "", className: "" },
+  financialFilters: { kind: "", status: "", search: "" }
 };
 
 /** Reinicia estado transitório de telas e formulários na troca de conta. */
@@ -19,9 +21,11 @@ export function resetAccountUiState(user) {
   appState.editingClientId = null;
   appState.editingDocumentId = null;
   appState.currentGRUProcess = null;
+  appState.currentGRUService = "pedido_registro";
   appState.view = "dashboard";
   appState.query = "";
   appState.listPages.clients = 1;
   appState.listPages.processes = 1;
   Object.assign(appState.processFilters, { status: "", stage: "", className: "" });
+  Object.assign(appState.financialFilters, { kind: "", status: "", search: "" });
 }

@@ -88,7 +88,7 @@ function calculateGRUForRegistration(process) {
 }
 
 /**
- * Calcula valor da GRU para renovação
+ * Calcula valor da GRU para prorrogação / renovação do registro
  * @param {Object} process - Processo registrado
  * @returns {Object} Detalhes da GRU
  */
@@ -100,8 +100,24 @@ function calculateGRUForRenewal(process) {
     return { error: "Processo não possui classes informadas." };
   }
 
-  // Renovação tem valor fixo por classe (R$ 880 pré-aprovada, R$ 1720 livre)
-  const perClass = 1000; // Prazo ordinário, sem desconto; conferir enquadramento no INPI.
+  const specificationType = process.specificationType;
+  if (!["free", "preApproved"].includes(specificationType)) {
+    return { error: "Edite o processo e confirme o tipo de especificação para estimar a taxa de renovação." };
+  }
+
+  const clientData = process.clientId ? client(process.clientId) : null;
+  let discountCategory = "nao_elegivel";
+  let discountPercent = 0;
+
+  if (clientData) {
+    discountCategory = clientData.discountCategory || suggestedDiscountCategory(clientData.profile);
+    discountPercent = discountAssessment(clientData).percent;
+  }
+
+  // Usa a mesma base tabular de referência por classe com desconto aplicável ao titular;
+  // prazos ordinário/extraordinário e código de serviço devem ser conferidos no e-INPI.
+  const rate = specificationType === "free" ? OFFICIAL_FEES.freeText : OFFICIAL_FEES.preApproved;
+  const perClass = discountPercent === 100 ? 0 : discountPercent === 50 ? rate.discounted : rate.full;
   const total = perClass * classCount;
 
   return {
@@ -109,9 +125,13 @@ function calculateGRUForRenewal(process) {
     code: GRU_CODE_MAPPING["renovacao"],
     processId: process.id,
     brand: process.brand,
-    client: client(process.clientId).name,
+    client: clientData ? clientData.name : "Não informado",
+    clientDocument: clientData ? clientData.document : "",
     classes: classes,
     classCount,
+    specificationType,
+    discountCategory,
+    discountPercent,
     perClass,
     total,
     valueFormatted: formatMoney(total),
@@ -187,35 +207,39 @@ function generateGRUPDF(gruDetails) {
 /**
  * Gera HTML do painel de GRU
  */
-function renderGRUPanel(process) {
+function renderGRUPanel(process, serviceType = "pedido_registro") {
   if (!process) {
-    return '<div class="empty">Selecione um processo para gerar a GRU.</div>';
+    return '<div class="empty">Selecione um processo para preparar a GRU.</div>';
   }
 
-  const gruDetails = calculateGRUForRegistration(process);
-  
+  const gruDetails = serviceType === "renovacao"
+    ? calculateGRUForRenewal(process)
+    : calculateGRUForRegistration(process);
+
   if (gruDetails.error) {
     return `<div class="notice">${escapeHtml(gruDetails.error)}</div>`;
   }
 
+  const serviceTitle = serviceType === "renovacao" ? "Renovação de registro (estimativa ordinária)" : "Pedido de registro";
+
   return `
     <div class="panel" style="margin-top: 15px;">
-      <div class="panel-header"><div><h3>Estimativa para emissão no INPI</h3><p>Marca: ${escapeHtml(gruDetails.brand)}</p></div></div>
+      <div class="panel-header"><div><h3>Estimativa para emissão no INPI — ${escapeHtml(serviceTitle)}</h3><p>Marca: ${escapeHtml(gruDetails.brand)}</p></div></div>
       <div class="panel-body">
-        <p>Este resumo não é uma guia de pagamento. Confirme valores e descontos no portal oficial. <a href="${escapeHtml(OFFICIAL_FEES.sourceUrl)}" target="_blank" rel="noreferrer">Consultar tabela oficial</a></p>
-        <div class="field"><span class="label">Código de Atividade:</span> <span class="value">${escapeHtml(gruDetails.code)}</span></div>
+        <p>Este resumo não é uma guia de pagamento. Confirme valores, prazos (ordinário/extraordinário) e descontos no portal oficial. <a href="${escapeHtml(OFFICIAL_FEES.sourceUrl)}" target="_blank" rel="noreferrer">Consultar tabela oficial</a></p>
+        <div class="field"><span class="label">Código de Atividade (referência):</span> <span class="value">${escapeHtml(gruDetails.code)}</span></div>
         <div class="field"><span class="label">Classes:</span> <span class="value">${escapeHtml(gruDetails.classes.join(", "))} (${gruDetails.classCount} classe(s))</span></div>
         ${gruDetails.discountPercent ? `<div class="field"><span class="label">Desconto:</span> <span class="value">${gruDetails.discountPercent}% (${escapeHtml(gruDetails.discountCategory)})</span></div>` : ""}
         <div class="total">
-          <span class="label">VALOR TOTAL:</span> <span class="value">R$ ${gruDetails.total.toFixed(2)}</span>
+          <span class="label">VALOR TOTAL ESTIMADO:</span> <span class="value">R$ ${gruDetails.total.toFixed(2)}</span>
         </div>
         
         <div class="page-actions" style="margin-top: 15px;">
           <a class="primary-button" href="${escapeHtml(gruDetails.url)}" target="_blank" rel="noreferrer">Emitir GRU no INPI ↗</a>
           <a class="secondary-button" href="${IA_MARCAS_URL}" target="_blank" rel="noreferrer">Abrir ia-Marcas ↗</a>
           ${gruDetails.total > 0 && gruDetails.processId ? '<button type="button" class="secondary-button" id="register-pending-gru">Registrar GRU pendente no Financeiro</button>' : ""}
-          <button class="secondary-button" id="download-gru-pdf">Baixar resumo HTML</button>
-          <button class="secondary-button" id="copy-gru-details">📋 Copiar detalhes</button>
+          <button type="button" class="secondary-button" id="download-gru-pdf">Baixar resumo HTML</button>
+          <button type="button" class="secondary-button" id="copy-gru-details">📋 Copiar detalhes</button>
         </div>
       </div>
     </div>
