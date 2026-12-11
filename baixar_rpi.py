@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 PORTAL = "https://revistas.inpi.gov.br/rpi/"
 ROOT = Path(__file__).resolve().parent
@@ -38,9 +39,9 @@ def find_latest_zip(html: str) -> str:
     return f"https://revistas.inpi.gov.br/txt/RM{max(numbers)}.zip"
 
 
-def cleanup_old_editions() -> None:
-    editions = {}
-    for path in OUT.glob("RM*.*"):
+def cleanup_old_editions(out_dir: Path = OUT) -> None:
+    editions: dict[int, list[Path]] = {}
+    for path in out_dir.glob("RM*.*"):
         match = re.fullmatch(r"RM(\d+)\.(xml|zip)", path.name, flags=re.IGNORECASE)
         if match:
             editions.setdefault(int(match.group(1)), []).append(path)
@@ -49,15 +50,22 @@ def cleanup_old_editions() -> None:
             path.unlink(missing_ok=True)
 
 
-def main() -> int:
-    OUT.mkdir(exist_ok=True)
-    print("Consultando o portal oficial da RPI...")
+def extract_edition_number(zip_url: str) -> str:
+    match = re.search(r"RM(\d+)\.zip", zip_url, flags=re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
+def download_latest_rpi(out_dir: Path = OUT, skip_if_known: Optional[str] = None) -> dict:
+    out_dir.mkdir(parents=True, exist_ok=True)
     html = fetch(PORTAL).decode("utf-8", errors="replace")
     zip_url = find_latest_zip(html)
+    edition = extract_edition_number(zip_url)
     zip_name = Path(urllib.parse.urlparse(zip_url).path).name
-    zip_path = OUT / zip_name
+    xml_path = out_dir / (Path(zip_name).stem + ".xml")
+    if skip_if_known and edition and edition == str(skip_if_known) and xml_path.exists():
+        return {"rpi": edition, "zipPath": out_dir / zip_name, "xmlPath": xml_path, "downloaded": False}
 
-    print(f"Baixando {zip_url}")
+    zip_path = out_dir / zip_name
     zip_path.write_bytes(fetch(zip_url))
     with zipfile.ZipFile(zip_path) as archive:
         xml_files = [name for name in archive.namelist() if name.lower().endswith(".xml")]
@@ -66,13 +74,18 @@ def main() -> int:
         info = archive.getinfo(xml_files[0])
         if info.file_size > 256 * 1024 * 1024:
             raise RuntimeError("XML extraído excede o limite de 256 MB.")
-        xml_path = OUT / (zip_path.stem + ".xml")
         # O nome interno do ZIP nunca determina caminhos no disco.
         with archive.open(info) as source, xml_path.open("wb") as target:
             target.write(source.read(256 * 1024 * 1024 + 1))
 
-    print(f"XML pronto para importar: {xml_path}")
-    cleanup_old_editions()
+    cleanup_old_editions(out_dir)
+    return {"rpi": edition, "zipPath": zip_path, "xmlPath": xml_path, "downloaded": True}
+
+
+def main() -> int:
+    print("Consultando o portal oficial da RPI...")
+    result = download_latest_rpi(OUT)
+    print(f"XML pronto para importar: {result['xmlPath']}")
     print("Confira tambem o PDF oficial da secao V de Marcas no portal da RPI.")
     return 0
 

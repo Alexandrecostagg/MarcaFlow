@@ -1108,6 +1108,9 @@ test('RPI, Documentos paginam/filtram corretamente e Clientes gerencia links do 
   rpiFilter.value = 'RPI 2891';
   rpiFilter.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   assert.match(document.getElementById('movements-list-summary').textContent, /Mostrando 1–5 de 5 movimentações/);
+  const rpiReset = document.getElementById('rpi-edition-filter');
+  rpiReset.value = '';
+  rpiReset.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
 
   click('[data-view="documents"]');
   assert.match(document.getElementById('documents-list-summary').textContent, /Mostrando 1–25 de 27 documentos/);
@@ -1117,6 +1120,9 @@ test('RPI, Documentos paginam/filtram corretamente e Clientes gerencia links do 
   docType.value = 'Certificado';
   docType.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   assert.match(document.getElementById('documents-list-summary').textContent, /Mostrando 1–3 de 3 documentos/);
+  const docReset = document.getElementById('doc-type-filter');
+  docReset.value = '';
+  docReset.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
 
   const revokedIds = [];
   dom.window.marcaFlowCloud = {
@@ -1134,4 +1140,90 @@ test('RPI, Documentos paginam/filtram corretamente e Clientes gerencia links do 
   assert.deepEqual(revokedIds, ['portal-abc']);
   assert.deepEqual(store.load().clients[0].portalIds, []);
   assert.equal(document.querySelector('[data-client-revoke-portals="pg-c1"]'), null);
+});
+
+test('serviço próprio INPI + IA extrai texto-complementar, analisa colidências na RPI e consulta índice no Search', async t => {
+  const previous = structuredClone(store.data);
+  const previousCloud = dom.window.marcaFlowCloud;
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    store.setData(previous);
+    store.save();
+    dom.window.marcaFlowCloud = previousCloud;
+    globalThis.fetch = originalFetch;
+    window.render();
+  });
+
+  store.setData({
+    ...previous,
+    clients: [{ id: 'srv-c1', name: 'Titular Próprio' }],
+    processes: [
+      { id: 'srv-p1', clientId: 'srv-c1', brand: 'AURORA LEGAL', number: '936917970', classes: '35', status: 'Em exame', flowStage: 'Exame', nextAction: 'Acompanhar' }
+    ],
+    movements: [],
+    imports: []
+  });
+
+  imports.importRpiXml(
+    `<revista numero="2998" data="04/12/2026"><processo numero="936917970"><despachos><despacho codigo="IPAS136" nome="Exigência de mérito"><texto-complementar>Apresente procuração simples</texto-complementar></despacho></despachos></processo></revista>`,
+    'RM2998.xml'
+  );
+  assert.equal(store.load().movements[0].complementaryText, 'Apresente procuração simples');
+  assert.match(document.getElementById('app-view').textContent, /Apresente procuração simples/);
+
+  dom.window.marcaFlowCloud = { getIdToken: async () => 'synthetic-jwt' };
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/inpi-monitor')) {
+      if (!init?.method || init.method === 'GET') {
+        return new Response(JSON.stringify({ configured: true, ok: true, lastRpi: '2999', lastPublicationDate: '2026-12-11', totalProcesses: 1200 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        rpi: '2999',
+        publicationDate: '2026-12-11',
+        totalProcesses: 1200,
+        matchedProcesses: 1,
+        movements: [{
+          rpi: '2999', publicationDate: '2026-12-11', processNumber: '936917970',
+          dispatchCode: 'IPAS029', dispatchName: 'Deferimento do pedido',
+          complementaryText: 'Deferimento automático', severity: 'informativo',
+          status: 'Deferido', flowStage: 'Concessão', nextAction: 'Acompanhar concessão'
+        }],
+        collisions: [{
+          targetBrand: 'AURORA LEGAL', candidateNumber: '999888777',
+          candidateBrand: 'AURORA BRASIL', candidateClasses: ['35'],
+          similarity: 0.85, risk: 'Alto'
+        }],
+        aiAnalysis: { summary: 'RPI 2999: 1 deferimento e 1 colidência detectada pela IA.', model: 'deepseek-v4-flash', fallback: false }
+      }), { status: 200 });
+    }
+    if (String(url).includes('/api/inpi-search')) {
+      return new Response(JSON.stringify({
+        lastRpi: '2999',
+        results: [{ number: '999888777', brand: 'AURORA BRASIL', classes: ['35'], lastDispatchName: 'Publicado', holders: 'TERCEIRO LTDA' }]
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  click('[data-view="rpi"]');
+  click('#sync-own-rpi');
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const rpiText = document.getElementById('app-view').textContent;
+  assert.match(rpiText, /Análise da IA e colidências/);
+  assert.match(rpiText, /AURORA BRASIL/);
+  assert.match(rpiText, /RPI 2999: 1 deferimento/);
+  const latestImport = store.load().imports[0];
+  assert.equal(latestImport.aiAnalysis.model, 'deepseek-v4-flash');
+  assert.equal(latestImport.collisions.length, 1);
+
+  click('[data-view="search"]');
+  const form = document.getElementById('automated-search-form');
+  fill(form, { brand: 'AURORA', classes: '35' });
+  click('#search-own-inpi-index');
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const searchText = document.getElementById('automated-search-result').textContent;
+  assert.match(searchText, /Índice próprio INPI/);
+  assert.match(searchText, /AURORA BRASIL/);
 });

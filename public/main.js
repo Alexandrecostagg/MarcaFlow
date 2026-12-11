@@ -2,8 +2,8 @@ import { data, save, ensureCollections } from "./store.js?v=2026.12.01";
 import { urgentProcesses } from "./business.js?v=2026.12.01";
 import { closeModal, guardWorkspaceAction } from "./utils.js?v=2026.12.01";
 import { copyClientUpdate } from "./agent.js?v=2026.12.01";
-import { exportTrackedPortfolio } from "./imports.js?v=2026.12.01";
-import { handleAutomatedSearch } from "./search.js?v=2026.12.01";
+import { exportTrackedPortfolio, syncWithOwnRpiService } from "./imports.js?v=2026.12.01";
+import { handleAutomatedSearch, handleOwnInpiSearch } from "./search.js?v=2026.12.01";
 import { bindAlertActions, startAlertChecker } from "./alerts.js?v=2026.12.01";
 import { calculateGRUForRegistration, calculateGRUForRenewal, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
 import { showPetitionForm } from "./petitions.js?v=2026.12.01";
@@ -90,6 +90,19 @@ function bindViewEvents() {
   if (appState.view === "alerts") bindAlertActions();
   document.getElementById("antteriority-form")?.addEventListener("submit", handleAntterioritySearch);
   document.getElementById("automated-search-form")?.addEventListener("submit", handleAutomatedSearch);
+  document.getElementById("search-own-inpi-index")?.addEventListener("click", handleOwnInpiSearch);
+  document.getElementById("sync-own-rpi")?.addEventListener("click", guardWorkspaceAction(async () => {
+    try {
+      const result = await syncWithOwnRpiService({ syncFirst: false, automatic: false, onRender: render });
+      if (result && !result.configured) alert("Serviço próprio INPI não configurado (defina INPI_INDEX_URL no Pages).");
+    } catch (error) { alert(error.message); }
+  }));
+  document.getElementById("sync-download-own-rpi")?.addEventListener("click", guardWorkspaceAction(async () => {
+    try {
+      const result = await syncWithOwnRpiService({ syncFirst: true, automatic: false, onRender: render });
+      if (result && !result.configured) alert("Serviço próprio INPI não configurado (defina INPI_INDEX_URL no Pages).");
+    } catch (error) { alert(error.message); }
+  }));
   if (appState.view === "financial") bindFinancialEvents();
   document.querySelectorAll(".process-row").forEach(row => row.addEventListener("click", () => showDetails(row.dataset.id, render)));
   document.querySelectorAll("[data-go]").forEach(button => button.addEventListener("click", () => { appState.view = button.dataset.go; render(); }));

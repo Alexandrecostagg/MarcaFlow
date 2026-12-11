@@ -1,39 +1,38 @@
 #!/usr/bin/env python3
-"""Cruza a RPI de marcas com uma carteira local e gera relatorio operacional."""
+"""Cruza a RPI de marcas com uma carteira local, detecta colidências e gera análise operacional com IA."""
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
-import hashlib
-import re
-import subprocess
 import sys
-import xml.etree.ElementTree as ET
-from datetime import date, datetime, timedelta
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from baixar_rpi import OUT, main as baixar_rpi
+from baixar_rpi import OUT, download_latest_rpi
+
+_CORE_PATH = Path(__file__).resolve().parent / "services" / "inpi-index" / "inpi_core.py"
+_SPEC = importlib.util.spec_from_file_location("inpi_core", _CORE_PATH)
+assert _SPEC and _SPEC.loader
+_CORE = importlib.util.module_from_spec(_SPEC)
+sys.modules["inpi_core"] = _CORE
+_SPEC.loader.exec_module(_CORE)
+InpiIndexStore = _CORE.InpiIndexStore
+analyze_findings_with_ai = _CORE.analyze_findings_with_ai
+classify_collision_risk = _CORE.classify_collision_risk
+digits = _CORE.digits
+dispatch_rule = _CORE.dispatch_rule
+iter_rpi_processes = _CORE.iter_rpi_processes
+parse_classes = _CORE.parse_classes
+parse_date = _CORE.parse_date
+sha256_file = _CORE.sha256_file
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PORTFOLIO = ROOT / "carteira-monitorada.json"
 REPORTS = ROOT / "relatorios"
-
-
-def digits(value: object) -> str:
-    return re.sub(r"\D", "", str(value or ""))
-
-
-def parse_date(value: Optional[str]) -> date:
-    if not value:
-        raise ValueError("Data da revista ausente; prazos não serão calculados.")
-    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(value, fmt).date()
-        except ValueError:
-            pass
-    raise ValueError(f"Data da revista invalida: {value}")
 
 
 def load_portfolio(path: Path) -> dict[str, dict]:
@@ -49,53 +48,29 @@ def load_portfolio(path: Path) -> dict[str, dict]:
     return portfolio
 
 
-def dispatch_rule(name: str) -> dict:
-    text = name.casefold()
-    if "publicação de pedido" in text and "oposição" in text:
-        return {"severity": "atencao", "status": "Publicado na RPI", "flow_stage": "Publicação", "action": "Monitorar prazo de oposicao", "legal_days": 60, "internal_days": 55}
-    if "oposição" in text:
-        return {"severity": "critico", "status": "Com oposição", "flow_stage": "Oposição", "action": "Preparar manifestacao a oposicao", "legal_days": 60, "internal_days": 55}
-    if "exigência formal" in text:
-        return {"severity": "critico", "status": "Com exigência", "flow_stage": "Exame", "action": "Responder exigencia formal", "legal_days": 5, "internal_days": 4}
-    if "exigência" in text:
-        return {"severity": "atencao", "status": "Com exigência", "flow_stage": "Exame", "action": "Responder exigencia", "legal_days": 60, "internal_days": 55}
-    if "indeferimento" in text:
-        return {"severity": "critico", "status": "Indeferido", "flow_stage": "Recurso", "action": "Avaliar recurso contra indeferimento", "legal_days": 60, "internal_days": 55}
-    if "concessão de registro" in text:
-        return {"severity": "informativo", "status": "Registrado", "flow_stage": "Registro", "action": "Baixar e arquivar certificado"}
-    if "deferimento do pedido" in text:
-        return {"severity": "informativo", "status": "Deferido", "flow_stage": "Concessão", "action": "Acompanhar concessao automatica"}
-    return {"severity": "revisar", "action": "Conferir despacho no PDF oficial"}
-
-
-def newest_xml() -> Path:
-    files = list(OUT.glob("RM*.xml"))
-    if not files:
-        raise RuntimeError("Nenhum XML encontrado. Execute baixar_rpi.py ou use --baixar.")
-    return max(files, key=lambda path: path.stat().st_mtime)
-
-
-def parse_rpi(xml_path: Path, portfolio: dict[str, dict]) -> dict:
+def parse_rpi(xml_path: Path, portfolio: dict[str, dict], detect_collisions: bool = True) -> dict:
     rpi_number = ""
     publication_date = None
     total_processes = 0
     matched_processes = set()
     movements = []
+    collisions = []
+    brand_targets = [
+        {"number": num, "brand": str(item.get("brand") or "").strip(), "classes": parse_classes(item.get("classes"))}
+        for num, item in portfolio.items()
+        if str(item.get("brand") or "").strip()
+    ]
 
-    for event, element in ET.iterparse(xml_path, events=("start", "end")):
-        if event == "start" and element.tag == "revista":
-            rpi_number = element.attrib.get("numero", xml_path.stem.removeprefix("RM"))
-            publication_date = parse_date(element.attrib.get("data"))
-        if event != "end" or element.tag != "processo":
-            continue
-
+    for meta, rec in iter_rpi_processes(xml_path):
+        rpi_number = meta["rpi"]
+        publication_date = meta["publicationDate"]
         total_processes += 1
-        number = digits(element.attrib.get("numero"))
+        number = rec["number"]
         tracked = portfolio.get(number)
         if tracked:
             matched_processes.add(number)
-            for dispatch in element.findall("./despachos/despacho"):
-                name = dispatch.attrib.get("nome", "Despacho sem nome")
+            for dispatch in rec["dispatches"]:
+                name = dispatch["name"]
                 rule = dispatch_rule(name)
                 movement = {
                     "rpi": rpi_number,
@@ -104,14 +79,14 @@ def parse_rpi(xml_path: Path, portfolio: dict[str, dict]) -> dict:
                     "brand": tracked.get("brand", "Marca nao informada"),
                     "client": tracked.get("client", ""),
                     "classes": tracked.get("classes", ""),
-                    "flowStage": tracked.get("flowStage", ""),
+                    "flowStage": rule.get("flow_stage", tracked.get("flowStage", "")),
                     "owner": tracked.get("owner", ""),
                     "previousAction": tracked.get("nextAction", ""),
-                    "dispatchCode": dispatch.attrib.get("codigo", "Sem codigo"),
+                    "dispatchCode": dispatch["code"],
                     "dispatchName": name,
+                    "complementaryText": dispatch.get("complementaryText", ""),
                     "severity": rule["severity"],
                     "status": rule.get("status", tracked.get("status", "")),
-                    "flowStage": rule.get("flow_stage", tracked.get("flowStage", "")),
                     "nextAction": rule["action"],
                     "legalDeadline": "",
                     "internalDeadline": "",
@@ -121,24 +96,39 @@ def parse_rpi(xml_path: Path, portfolio: dict[str, dict]) -> dict:
                 if "internal_days" in rule:
                     movement["internalDeadline"] = (publication_date + timedelta(days=rule["internal_days"])).isoformat()
                 movements.append(movement)
-        element.clear()
+        elif detect_collisions and rec["brand"] and brand_targets:
+            cand_classes = rec["classes"]
+            last_disp = rec["dispatches"][-1] if rec["dispatches"] else {"code": "", "name": ""}
+            for target in brand_targets:
+                risk, sim = classify_collision_risk(target["brand"], target["classes"], rec["brand"], cand_classes)
+                if risk in ("Alto", "Médio") and sim >= 0.65:
+                    collisions.append({
+                        "targetBrand": target["brand"],
+                        "targetClasses": target["classes"],
+                        "candidateNumber": number,
+                        "candidateBrand": rec["brand"],
+                        "candidateClasses": cand_classes,
+                        "candidateHolders": "; ".join(rec["holders"]),
+                        "dispatchCode": last_disp["code"],
+                        "dispatchName": last_disp["name"],
+                        "similarity": sim,
+                        "risk": risk,
+                    })
 
     if not rpi_number or publication_date is None:
         raise ValueError("XML sem identificação e data da revista.")
-    digest = hashlib.sha256()
-    with xml_path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
+    collisions.sort(key=lambda item: (1 if item["risk"] == "Alto" else 0, item["similarity"]), reverse=True)
     return {
         "rpi": rpi_number or xml_path.stem,
         "publicationDate": publication_date.isoformat(),
         "xml": str(xml_path),
-        "sourceSha256": digest.hexdigest(),
+        "sourceSha256": sha256_file(xml_path),
         "officialPortal": "https://revistas.inpi.gov.br/rpi/",
         "totalProcesses": total_processes,
         "trackedProcesses": len(portfolio),
         "matchedProcesses": len(matched_processes),
         "movements": movements,
+        "collisions": collisions[:50],
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
     }
 
@@ -152,58 +142,62 @@ def markdown(report: dict) -> str:
         f"- Processos acompanhados: {report['trackedProcesses']}",
         f"- Processos encontrados: {report['matchedProcesses']}",
         f"- Despachos encontrados: {len(report['movements'])}",
+        f"- Possiveis colidencias na edicao: {len(report.get('collisions', []))}",
         "",
         "> O XML e usado para triagem. Confira cada despacho no PDF oficial da secao V de Marcas antes de cumprir prazo ou tomar decisao processual.",
         "",
     ]
+    ai_block = report.get("aiAnalysis")
+    if ai_block and ai_block.get("summary"):
+        lines += ["## Analise operacional (IA)", "", ai_block["summary"], ""]
     if not report["movements"]:
         lines += ["## Resultado", "", "Nenhuma movimentacao encontrada para a carteira monitorada.", ""]
-        return "\n".join(lines)
-
-    lines += ["## Movimentacoes", ""]
-    for item in report["movements"]:
-        lines += [
-            f"### {item['brand']} - {item['processNumber']}",
-            "",
-            f"- Cliente: {item.get('client') or 'Nao informado'}",
-            f"- Etapa atual: {item.get('flowStage') or 'Nao informada'}",
-            f"- Despacho: `{item['dispatchCode']}` - {item['dispatchName']}",
-            f"- Nivel: **{item['severity']}**",
-            f"- Proxima acao: {item['nextAction']}",
-        ]
-        if item["legalDeadline"]:
-            lines.append(f"- Prazo legal sugerido: {item['legalDeadline']}")
-        if item["internalDeadline"]:
-            lines.append(f"- Prazo interno sugerido: {item['internalDeadline']}")
+    else:
+        lines += ["## Movimentacoes", ""]
+        for item in report["movements"]:
+            lines += [
+                f"### {item['brand']} - {item['processNumber']}",
+                "",
+                f"- Cliente: {item.get('client') or 'Nao informado'}",
+                f"- Etapa atual: {item.get('flowStage') or 'Nao informada'}",
+                f"- Despacho: `{item['dispatchCode']}` - {item['dispatchName']}",
+                f"- Nivel: **{item['severity']}**",
+                f"- Proxima acao: {item['nextAction']}",
+            ]
+            if item.get("complementaryText"):
+                lines.append(f"- Texto complementar: {item['complementaryText']}")
+            if item["legalDeadline"]:
+                lines.append(f"- Prazo legal sugerido: {item['legalDeadline']}")
+            if item["internalDeadline"]:
+                lines.append(f"- Prazo interno sugerido: {item['internalDeadline']}")
+            lines.append("")
+    if report.get("collisions"):
+        lines += ["## Colidencias potenciais na edicao", ""]
+        for col in report["collisions"][:15]:
+            lines.append(f"- **{col['candidateBrand']}** (`{col['candidateNumber']}`, classes {', '.join(col['candidateClasses'])}) vs. {col['targetBrand']} — Risco **{col['risk']}** ({int(col['similarity'] * 100)}%)")
         lines.append("")
     return "\n".join(lines)
 
 
 def notify(report: dict, report_path: Path) -> None:
+    import subprocess
     count = len(report["movements"])
+    cols = len(report.get("collisions", []))
     title = f"MarcaFlow: RPI {report['rpi']}"
-    message = f"{count} despacho(s) encontrado(s). Relatorio: {report_path.name}"
-    safe_title = str(title).replace("'", "'\\''").replace('"', '\\"')
-    safe_message = str(message).replace("'", "'\\''").replace('"', '\\"')
+    message = f"{count} despacho(s), {cols} colidência(s). Relatorio: {report_path.name}"
+    safe_message = str(message).replace('"', '\\"')
+    safe_title = str(title).replace('"', '\\"')
     script = f'display notification "{safe_message}" with title "{safe_title}"'
     subprocess.run(["osascript", "-e", script], check=False)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--portfolio", type=Path, default=DEFAULT_PORTFOLIO)
-    parser.add_argument("--xml", type=Path)
-    parser.add_argument("--baixar", action="store_true", help="Baixa a RPI mais recente antes do cruzamento.")
-    parser.add_argument("--notify", action="store_true", help="Exibe notificacao local no macOS.")
-    args = parser.parse_args()
-
-    if args.baixar:
-        result = baixar_rpi()
-        if result:
-            return result
-    xml_path = args.xml or newest_xml()
-    portfolio = load_portfolio(args.portfolio)
+def run_once(xml_path: Path, portfolio_path: Path, index_db: Optional[Path] = None, use_ai: bool = False, do_notify: bool = False) -> dict:
+    portfolio = load_portfolio(portfolio_path)
     report = parse_rpi(xml_path, portfolio)
+    if index_db:
+        InpiIndexStore(index_db).ingest_rpi_xml(xml_path)
+    if use_ai:
+        report["aiAnalysis"] = analyze_findings_with_ai(report)
 
     REPORTS.mkdir(exist_ok=True)
     stem = f"monitoramento-RPI-{report['rpi']}"
@@ -215,11 +209,48 @@ def main() -> int:
     md_path.write_text(content, encoding="utf-8")
     latest_path.write_text(content, encoding="utf-8")
 
-    print(f"RPI {report['rpi']}: {len(report['movements'])} despacho(s) em {report['matchedProcesses']} processo(s) monitorado(s).")
+    print(f"RPI {report['rpi']}: {len(report['movements'])} despacho(s) e {len(report.get('collisions', []))} colidência(s) em {report['matchedProcesses']} processo(s).")
     print(f"Relatorio: {md_path}")
     print("Confira os despachos no PDF oficial da secao V de Marcas.")
-    if args.notify:
+    if do_notify:
         notify(report, md_path)
+    return report
+
+
+def newest_xml() -> Path:
+    files = list(OUT.glob("RM*.xml"))
+    if not files:
+        raise RuntimeError("Nenhum XML encontrado. Execute baixar_rpi.py ou use --baixar.")
+    return max(files, key=lambda path: path.stat().st_mtime)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--portfolio", type=Path, default=DEFAULT_PORTFOLIO)
+    parser.add_argument("--xml", type=Path)
+    parser.add_argument("--baixar", action="store_true", help="Baixa a RPI mais recente antes do cruzamento.")
+    parser.add_argument("--index-db", type=Path, help="Grava também a edição em um banco SQLite FTS5 próprio.")
+    parser.add_argument("--ai", action="store_true", help="Gera análise operacional via IA (com fallback determinístico).")
+    parser.add_argument("--vigiar", action="store_true", help="Monitora o portal da RPI periodicamente até processar nova edição.")
+    parser.add_argument("--intervalo", type=int, default=900, help="Segundos entre checagens no modo --vigiar.")
+    parser.add_argument("--notify", action="store_true", help="Exibe notificacao local no macOS.")
+    args = parser.parse_args()
+
+    if args.vigiar:
+        last_seen: Optional[str] = None
+        while True:
+            result = download_latest_rpi(OUT, skip_if_known=last_seen)
+            if result["rpi"] != last_seen:
+                run_once(result["xmlPath"], args.portfolio, args.index_db, args.ai, args.notify)
+                last_seen = result["rpi"]
+            time.sleep(max(60, args.intervalo))
+
+    if args.baixar:
+        result = download_latest_rpi(OUT)
+        xml_path = result["xmlPath"]
+    else:
+        xml_path = args.xml or newest_xml()
+    run_once(xml_path, args.portfolio, args.index_db, args.ai, args.notify)
     return 0
 
 
