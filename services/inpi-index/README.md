@@ -10,28 +10,21 @@ Backend independente (Python 3 + SQLite FTS5, sem dependências pagas de terceir
 ## Execução local ou Docker
 
 ```sh
-# Local com Python 3.9+ (loopback dispensa INPI_SERVICE_TOKEN obrigatório)
-BIND_HOST=127.0.0.1 PORT=8080 INPI_DB_PATH=./data/inpi-index.db INPI_DOWNLOAD_DIR=./importacoes python3 services/inpi-index/server.py
+# 1) Indexar XMLs locais da pasta importacoes/ em data/inpi-index.db
+npm run inpi:ingest
+
+# 2) Subir o serviço local com vigília automática da RPI
+npm run inpi:service
 
 # Ou via Docker Compose (da pasta services/inpi-index/)
 INPI_SERVICE_TOKEN=troque-por-um-segredo-forte docker compose up -d --build
 ```
 
-## Carga inicial (RPIs ou Dados Abertos)
+## Carga inicial manual (RPIs específicas ou Dados Abertos)
 
 ```sh
-python3 - <<'PY'
-from pathlib import Path
-import sys
-sys.path.insert(0, "services/inpi-index")
-from inpi_core import InpiIndexStore
-
-store = InpiIndexStore("./data/inpi-index.db")
-print(store.ingest_rpi_xml(Path("importacoes/RM2891.xml")))
-PY
+python3 services/inpi-index/ingest.py --xml importacoes/RM2890.xml importacoes/RM2891.xml --csv dados-abertos.csv
 ```
-
-Para carga histórica CSV do Portal de Dados Abertos do INPI, utilize `store.ingest_open_data_csv(Path("dados-abertos.csv"))`.
 
 ## Integração com o MarcaFlow (Cloudflare Pages)
 
