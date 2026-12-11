@@ -11,7 +11,6 @@ import { addGRU, bindFinancialEvents } from "./financial.js?v=2026.12.01";
 import { generateClientSummaryReport, saveReportHTML } from "./reports.js?v=2026.12.01";
 import { generateClientLink, revokeClientLinks } from "./client-dashboard.js?v=2026.12.01";
 import A11y from "./a11y.js?v=2026.12.01";
-import Analytics from "./analytics.js?v=2026.12.01";
 import Backup from "./backup.js?v=2026.12.01";
 import { appState } from "./app-state.js?v=2026.12.01";
 import { VIEW_TITLES, renderViewContent } from "./main-views.js?v=2026.12.01";
@@ -233,8 +232,6 @@ startAlertChecker();
 A11y.init();
 A11y.addAriaLabels();
 A11y.enableKeyboardShortcuts();
-// Telemetria opt-in: não acumular eventos de contas distintas no navegador.
-Analytics.enabled = false;
 Backup.init();
 if (window.marcaFlowCloud?.auth.currentUser) void changeAccount(window.marcaFlowCloud.auth.currentUser);
 

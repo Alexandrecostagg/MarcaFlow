@@ -5,9 +5,10 @@
 1. Entre na conta correta, ou trabalhe conscientemente em **Modo local**.
 2. Cadastre o cliente e o processo; informe classes, situação e próxima ação.
 3. Para importação, use o CSV descrito em `importacoes/INSTRUCOES-COLETA-CARTEIRA.md`. Um arquivo inválido não aplica uma carteira parcialmente importada.
-4. Importe XML oficial em **Monitor RPI**, ou o JSON do monitor Python. Reimportar um despacho não o duplica; publicações antigas não regridem o status mais recente.
+4. Importe XML oficial em **Monitor RPI**, ou o JSON do monitor Python. Reimportar um despacho não o duplica; publicações antigas não regridem o status mais recente. O histórico de movimentações é paginado em 25 itens com filtro por edição e busca.
 5. Confirme a publicação no PDF oficial. Prazos sugeridos por código/nome de despacho exigem revisão humana.
-6. Use **Financeiro** para lançamentos e **Exportar dados** para baixar uma cópia completa. Metadados de documentos não incluem os arquivos originais.
+6. Use **Financeiro** para honorários, faturas multi-item, GRUs pendentes/pagas e despesas (com filtros por tipo, status e busca); **Alertas** e **Agenda** exibem prazos internos, legais e vencimentos de GRUs pendentes; e **Exportar dados** baixa uma cópia completa. Em **Documentos**, referências `http(s)://` ficam clicáveis, sem upload binário de anexos.
+7. Em **Clientes**, gere ou revogue links de acompanhamento por 24h (`Portal 24h`) e exporte o resumo HTML dos processos do titular; em **Petições**, utilize os 6 modelos com pré-preenchimento opcional a partir de qualquer processo da carteira.
 
 ## Indicador de sincronização
 
@@ -35,7 +36,7 @@ Os dados antigos não tinham identificação confiável de proprietário. O bot�
 
 ## Compartilhamento
 
-No detalhe do processo, **Compartilhar acompanhamento por 24h** cria uma cópia dos processos do cliente. O link é uma credencial de leitura: envie-o apenas ao destinatário pretendido. Ele não contém CPF/CNPJ, contatos, notas privadas, documentos ou financeiro. Alterações posteriores exigem um novo link. **Revogar links do cliente** encerra os links registrados; todos também expiram no servidor.
+No detalhe do processo ou diretamente no card do cliente em **Clientes**, **Portal 24h** / **Compartilhar acompanhamento por 24h** cria uma cópia dos processos do cliente. O link é uma credencial de leitura: envie-o apenas ao destinatário pretendido. Ele não contém CPF/CNPJ, contatos, notas privadas, documentos ou financeiro. Alterações posteriores exigem um novo link. **Revogar** encerra os links registrados; todos também expiram no servidor.
 
 ## Backup e recuperação
 
