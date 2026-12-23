@@ -26,6 +26,28 @@ INPI_SERVICE_TOKEN=troque-por-um-segredo-forte docker compose up -d --build
 python3 services/inpi-index/ingest.py --xml importacoes/RM2890.xml importacoes/RM2891.xml --csv dados-abertos.csv
 ```
 
+O índice cobre somente as edições/CSVs efetivamente importados. Atualizar a última RPI não cria uma base histórica completa de marcas. O `/health` informa a última edição, o número real de edições e `coverage: imported-editions-only`.
+
+## Automação persistente no macOS
+
+```sh
+zsh instalar_agendamento_macos.sh
+curl --fail http://127.0.0.1:8080/health
+```
+
+A instalação gera os plists para o usuário atual, copia apenas o código necessário para um snapshot em `~/Library/Application Support/MarcaFlow/rpi/releases/` e inicia dois LaunchAgents:
+
+- `br.com.marcaflow.monitor-rpi`: API em loopback com reinício automático, consulta do portal a cada 1800 segundos, indexação e relatório da carteira monitorada.
+- `br.com.marcaflow.production-monitor`: quatro probes HTTP do site, a cada 1800 segundos, com resultado em `relatorios/production-status.json`.
+
+O processo não precisa ler scripts, dados ou logs em `Documents`. Na primeira instalação, o banco existente em `data/inpi-index.db` é copiado com `sqlite3.backup()` e passa por `integrity_check`. A cópia de origem permanece preservada. O banco operacional passa a ser `~/Library/Application Support/MarcaFlow/rpi/data/inpi-index.db`; a carteira monitorada fica no mesmo runtime em `carteira-monitorada.json`. Reinstalar atualiza o código, preservando banco e carteira operacionais. Para mudar a carteira da automação, edite essa cópia explicitamente.
+
+Depois da primeira carga, a vigília importa em ordem as edições entre a última conhecida e a mais recente do portal. Erros de download, XML, índice ou relatório ficam registrados e a próxima tentativa retoma sem pular edições. Lacunas acima de 52 edições exigem carga histórica explícita. Downloads usam arquivos temporários e validam XML e edição antes de substituir arquivos existentes.
+
+Confira `scheduler.lastSuccessAt`, `lastCheckAt` e `lastError` em `/health` e em `relatorios/rpi-status.json`. `portfolioStatus: empty` informa que ainda não há processos numerados na carteira; isso não bloqueia a atualização global do índice. A API pode responder enquanto a primeira sincronização ainda está em andamento: `ok: false` nessa fase não equivale a serviço parado. Logs ficam em `~/Library/Logs/MarcaFlow`. Reinstale após atualizar o checkout. `zsh remover_agendamento_macos.sh` remove os dois LaunchAgents e preserva os dados e logs. `rodar_monitoramento.sh` continua sendo uma execução manual no checkout, sem notificação por padrão; `--notify` é explícito.
+
+Os serviços rodam somente durante a sessão do usuário. Suspensão, logout e falta de rede impedem execução; o monitor local complementa os atrasos do Actions, sem prometer disponibilidade contínua. A instalação não cria hospedagem HTTPS ou expõe o Mac à internet.
+
 ## Integração com o MarcaFlow (Cloudflare Pages)
 
 Configure nas variáveis de ambiente / secrets do projeto `marcaflow` no Cloudflare Pages:

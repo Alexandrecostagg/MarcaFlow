@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
 
 const base = 'https://marcaflow.pages.dev';
 // Não consulta dados, não usa chaves e não envia conteúdo recebido aos logs.
@@ -27,6 +28,12 @@ export async function monitorProduction({ fetchImpl = fetch, timeoutMs = 10000 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const report = await monitorProduction();
+  if (process.argv.includes('--output')) {
+    const target = process.argv[process.argv.indexOf('--output') + 1];
+    if (!target || target.startsWith('--')) throw new Error('Informe um arquivo após --output.');
+    fs.writeFileSync(target + '.tmp', JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(target + '.tmp', target);
+  }
   console.log(JSON.stringify(report, null, 2));
   if (!report.ok) process.exitCode = 1;
 }

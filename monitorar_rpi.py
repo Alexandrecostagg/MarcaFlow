@@ -35,7 +35,7 @@ DEFAULT_PORTFOLIO = ROOT / "carteira-monitorada.json"
 REPORTS = ROOT / "relatorios"
 
 
-def load_portfolio(path: Path) -> dict[str, dict]:
+def load_portfolio(path: Path, allow_empty: bool = False) -> dict[str, dict]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     processes = payload.get("processes", [])
     portfolio = {}
@@ -43,7 +43,7 @@ def load_portfolio(path: Path) -> dict[str, dict]:
         number = digits(process.get("number"))
         if number:
             portfolio[number] = process
-    if not portfolio:
+    if not portfolio and not allow_empty:
         raise RuntimeError("A carteira nao possui processos numerados para acompanhar.")
     return portfolio
 
@@ -198,16 +198,20 @@ def run_once(xml_path: Path, portfolio_path: Path, index_db: Optional[Path] = No
         InpiIndexStore(index_db).ingest_rpi_xml(xml_path)
     if use_ai:
         report["aiAnalysis"] = analyze_findings_with_ai(report)
+    return write_report(report, REPORTS, do_notify)
 
-    REPORTS.mkdir(exist_ok=True)
+
+def write_report(report: dict, reports_dir: Path, do_notify: bool = False) -> dict:
+    reports_dir.mkdir(parents=True, exist_ok=True)
     stem = f"monitoramento-RPI-{report['rpi']}"
-    json_path = REPORTS / f"{stem}.json"
-    md_path = REPORTS / f"{stem}.md"
-    latest_path = REPORTS / "ultimo-monitoramento.md"
-    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    json_path = reports_dir / f"{stem}.json"
+    md_path = reports_dir / f"{stem}.md"
+    latest_path = reports_dir / "ultimo-monitoramento.md"
     content = markdown(report)
-    md_path.write_text(content, encoding="utf-8")
-    latest_path.write_text(content, encoding="utf-8")
+    for target, value in [(md_path, content), (latest_path, content), (json_path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")]:
+        temporary = target.with_suffix(target.suffix + ".tmp")
+        temporary.write_text(value, encoding="utf-8")
+        temporary.replace(target)
 
     print(f"RPI {report['rpi']}: {len(report['movements'])} despacho(s) e {len(report.get('collisions', []))} colidência(s) em {report['matchedProcesses']} processo(s).")
     print(f"Relatorio: {md_path}")

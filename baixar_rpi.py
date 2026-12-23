@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -55,31 +57,55 @@ def extract_edition_number(zip_url: str) -> str:
     return match.group(1) if match else ""
 
 
-def download_latest_rpi(out_dir: Path = OUT, skip_if_known: Optional[str] = None) -> dict:
+def download_edition(zip_url: str, out_dir: Path = OUT) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
+    edition = extract_edition_number(zip_url)
+    if not edition:
+        raise ValueError("URL sem número de edição da RPI.")
+    zip_name = Path(urllib.parse.urlparse(zip_url).path).name
+    xml_path = out_dir / (Path(zip_name).stem + ".xml")
+    zip_path = out_dir / zip_name
+    # Downloads incompletos nunca substituem o último XML válido.
+    with tempfile.TemporaryDirectory(prefix=".rpi-download-", dir=out_dir) as temporary:
+        temp_zip = Path(temporary) / zip_name
+        temp_xml = Path(temporary) / xml_path.name
+        temp_zip.write_bytes(fetch(zip_url))
+        with zipfile.ZipFile(temp_zip) as archive:
+            xml_files = [name for name in archive.namelist() if name.lower().endswith(".xml")]
+            if len(xml_files) != 1:
+                raise RuntimeError("O ZIP deve conter exatamente um XML de Marcas.")
+            info = archive.getinfo(xml_files[0])
+            if info.file_size > 256 * 1024 * 1024:
+                raise RuntimeError("XML extraído excede o limite de 256 MB.")
+            # O nome interno do ZIP nunca determina caminhos no disco.
+            with archive.open(info) as source, temp_xml.open("wb") as target:
+                target.write(source.read(256 * 1024 * 1024 + 1))
+        # Ler até o fim valida XML truncado antes de publicar os arquivos.
+        root_edition = None
+        for event, element in ET.iterparse(temp_xml, events=("start", "end")):
+            if root_edition is None and event == "start":
+                if element.tag != "revista":
+                    raise ValueError("XML sem raiz revista.")
+                root_edition = element.attrib.get("numero", "")
+            if event == "end":
+                element.clear()
+        if root_edition != edition:
+            raise ValueError("A edição do XML não corresponde ao download solicitado.")
+        temp_zip.replace(zip_path)
+        temp_xml.replace(xml_path)
+    return {"rpi": edition, "zipPath": zip_path, "xmlPath": xml_path, "downloaded": True}
+
+
+def download_latest_rpi(out_dir: Path = OUT, skip_if_known: Optional[str] = None) -> dict:
     html = fetch(PORTAL).decode("utf-8", errors="replace")
     zip_url = find_latest_zip(html)
     edition = extract_edition_number(zip_url)
-    zip_name = Path(urllib.parse.urlparse(zip_url).path).name
-    xml_path = out_dir / (Path(zip_name).stem + ".xml")
-    if skip_if_known and edition and edition == str(skip_if_known) and xml_path.exists():
-        return {"rpi": edition, "zipPath": out_dir / zip_name, "xmlPath": xml_path, "downloaded": False}
-
-    zip_path = out_dir / zip_name
-    zip_path.write_bytes(fetch(zip_url))
-    with zipfile.ZipFile(zip_path) as archive:
-        xml_files = [name for name in archive.namelist() if name.lower().endswith(".xml")]
-        if not xml_files:
-            raise RuntimeError("O ZIP baixado nao contem arquivo XML.")
-        info = archive.getinfo(xml_files[0])
-        if info.file_size > 256 * 1024 * 1024:
-            raise RuntimeError("XML extraído excede o limite de 256 MB.")
-        # O nome interno do ZIP nunca determina caminhos no disco.
-        with archive.open(info) as source, xml_path.open("wb") as target:
-            target.write(source.read(256 * 1024 * 1024 + 1))
-
+    xml_path = out_dir / f"RM{edition}.xml"
+    if edition == str(skip_if_known) and xml_path.exists():
+        return {"rpi": edition, "zipPath": out_dir / f"RM{edition}.zip", "xmlPath": xml_path, "downloaded": False}
+    result = download_edition(zip_url, out_dir)
     cleanup_old_editions(out_dir)
-    return {"rpi": edition, "zipPath": zip_path, "xmlPath": xml_path, "downloaded": True}
+    return result
 
 
 def main() -> int:

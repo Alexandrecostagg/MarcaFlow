@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  checks: read
 concurrency:
   group: marcaflow-production-monitor
   cancel-in-progress: false
@@ -19,3 +20,7 @@ jobs:
           node-version: 22.x
       - name: Conferir endpoints públicos sem credenciais
         run: node scripts/monitor-production.js
+      - name: Conferir os quatro checks de qualidade da versão atual
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-ci-status.js

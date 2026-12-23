@@ -44,6 +44,8 @@ No detalhe do processo ou diretamente no card do cliente em **Clientes**, **Port
 
 As sete cópias locais válidas são convenientes para recuperação rápida; ficam no mesmo dispositivo. Em 01/12/2026 foi autorizada e criada uma cópia manual completa do Firestore e das regras, criptografada em `Documents/Backups/MarcaFlow`, com chave privada separada em `Documents/Chaves_Recuperacao/MarcaFlow`. O recibo foi lido de volta e a recuperação foi comprovada no emulador: dois documentos conferidos, uma carteira aberta pelo adaptador da aplicação e regras anteriores incluídas. O ensaio levou 855 ms após o início do script; não mede o tempo de recuperação de toda a operação. Essa cópia local não protege contra perda do computador. Cópia fora do dispositivo e rotina recorrente foram adiadas por decisão do responsável.
 
+Em 23/12/2026, a cópia manual foi renovada sem substituir a anterior. O recibo confirmou dois documentos e regras incluídas; o ensaio no emulador validou ambos os documentos e abriu uma carteira pelo adaptador da aplicação em 6025 ms após o início do verificador. A política continua manual e local, com o mesmo limite de proteção contra perda do computador.
+
 As ferramentas abaixo recebem o JSON exportado pela aplicação. Elas não exportam automaticamente toda a base Firestore de uma organização, os usuários do Firebase Auth nem arquivos externos. O script de criptografia usa somente a chave pública. A chave privada deve ficar fora do projeto, do gerador e do destino das cópias, com uma cópia independente para recuperação.
 
 ```sh
@@ -83,6 +85,10 @@ O gerador `scripts/run-scheduled-backup.js --config /caminho/backup-policy.json`
 O workflow `MarcaFlow production monitor` no GitHub Actions executa nos minutos 17 e 47 de cada hora, além de permitir execução manual. Não depende do Mac, do Cloudflare para executar o verificador, de credenciais Firebase nem da chave privada. Confere a página, `/api/health`, formato do build e rejeição HTTP 401 do agente sem login, com timeout de dez segundos por requisição. Falha de HTTP, timeout, erro de formato ou quebra da barreira de autenticação reprova a execução. Só registra estados/tempos, sem corpo das respostas.
 
 O histórico de falhas fica no Actions. Não há envio personalizado de e-mail/WhatsApp; notificações dependem das preferências do titular no GitHub e a entrega não foi comprovada. O workflow verifica liveness e endpoints públicos, sem afirmar readiness do Firestore/IA ou situação do backup. O [agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) pode atrasar ou ser desativado após 60 dias sem atividade em repositórios públicos; não é uma garantia de disponibilidade contínua. Não usa artifacts nem dependências npm, e [execuções em repositórios públicos não têm minutos faturáveis](https://docs.github.com/en/actions/how-tos/monitor-workflows/view-job-execution-time).
+
+Na manutenção de 23/12/2026, uma execução manual da CI na `main` confirmou os quatro checks: [run 51402954973](https://github.com/Alexandrecostagg/MarcaFlow/actions/runs/51402954973). A CI também passa a disparar em pushes `codex/**`. O monitor externo verifica, separadamente, que os quatro checks do SHA atual foram concluídos com sucesso pelo GitHub Actions; um probe HTTP aprovado não encobre CI ausente. O token temporário do workflow recebe somente leitura de checks, sem acesso ao Firebase ou credenciais permanentes.
+
+O instalador macOS também prepara um monitor HTTP local complementar, com resultado persistido, além da API/vigília RPI fora de `Documents`. Confira [instalação, diagnóstico e remoção](services/inpi-index/README.md). A cópia operacional do índice cobre as edições importadas, não todo o histórico do INPI.
 
 ## Homologação e retorno
 
@@ -124,6 +130,6 @@ No navegador, a mesma fixture permitiu navegar pelo teclado e acessar diretament
 
 ## Próximas decisões
 
-A cadeia de ferramentas Firebase usa o parser oficial `tar@8.0.5` por uma ponte local de extração, descrita em `tools/tar-compat/README.md`. Ela mantém o stream Node exigido pelo node-gyp enquanto delega as validações ao parser corrigido. `npm ci` usa a configuração versionada `install-links=true`; não substitua o override por tar 7. A auditoria de 02/12/2026 passou no limiar obrigatório, com zero vulnerabilidades altas/críticas e 14 moderadas nas ferramentas de desenvolvimento. Atualizações exigem repetir os testes de compatibilidade e os emuladores.
+A cadeia de ferramentas Firebase usa o parser oficial `tar@8.0.5` por uma ponte local de extração, descrita em `tools/tar-compat/README.md`. Ela mantém o stream Node exigido pelo node-gyp enquanto delega as validações ao parser corrigido. `npm ci` usa a configuração versionada `install-links=true`; não substitua o override por tar 7. Em 23/12/2026, o Hono transitivo foi atualizado de 4.13.23 para 4.13.28 e a instalação limpa registrou zero vulnerabilidades. Atualizações exigem repetir os testes de compatibilidade e os emuladores.
 
 O responsável escolheu manter backup manual local em 01/12/2026; destino externo e recorrência foram adiados. Permanecem a definição de responsável/canal de incidentes e metas de RPO/RTO. O suporte a carteiras acima de 900 KB foi entregue com o formato `v2` (subcoleções por entidade + manifesto + cache IndexedDB) e conversão explícita após download de backup. A integração automática com o INPI depende de uma interface oficial confirmada; o fluxo atual é RPI, `ia-Marcas`/e-Marcas manual e consulta assistida.
