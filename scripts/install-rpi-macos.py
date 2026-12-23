@@ -16,7 +16,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-LABELS = ("br.com.marcaflow.monitor-rpi", "br.com.marcaflow.production-monitor")
+LABELS = ("br.com.marcaflow.monitor-rpi", "br.com.marcaflow.production-monitor", "br.com.marcaflow.inpi-tunnel")
 SOURCES = ("baixar_rpi.py", "monitorar_rpi.py", "services/inpi-index/inpi_core.py",
            "services/inpi-index/rpi_sync.py", "services/inpi-index/server.py", "scripts/monitor-production.js")
 
@@ -70,6 +70,17 @@ def prepare_install(project: Path, library: Path, python: str, node: str) -> dic
         LABELS[1]: {**common, "StartInterval": 1800,
             "ProgramArguments": [node, str(release / "scripts/monitor-production.js"), "--output", str(runtime / "relatorios/production-status.json")]}
     }
+    token_file = runtime / "secrets" / "inpi-service-token"
+    if token_file.exists():
+        definitions[LABELS[0]]["EnvironmentVariables"]["INPI_SERVICE_TOKEN_FILE"] = str(token_file)
+    tunnel_token_file = runtime / "secrets" / "cloudflare-tunnel-token"
+    if tunnel_token_file.exists():
+        cloudflared = shutil.which("cloudflared")
+        if not cloudflared or not token_file.exists():
+            raise RuntimeError("Túnel exige cloudflared instalado e token de autenticação do índice.")
+        definitions[LABELS[2]] = {**common, "KeepAlive": True, "ThrottleInterval": 30,
+            "ProgramArguments": [cloudflared, "tunnel", "--no-autoupdate", "--loglevel", "warn",
+                                 "--metrics", "127.0.0.1:20251", "run", "--token-file", str(tunnel_token_file)]}
     paths = []
     for label, definition in definitions.items():
         definition.update(Label=label, StandardOutPath=str(logs / f"{label}.log"), StandardErrorPath=str(logs / f"{label}.error.log"))
@@ -126,13 +137,19 @@ def main() -> int:
             with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as response:
                 status = json.load(response)
             if status.get("scheduler", {}).get("enabled") and status.get("instanceId") == Path(metadata["release"]).name:
+                if len(metadata["agents"]) == 3:
+                    if not status.get("authRequired"):
+                        raise RuntimeError("Túnel configurado sem autenticação do índice; instalação interrompida.")
+                    with urllib.request.urlopen("http://127.0.0.1:20251/ready", timeout=2) as ready:
+                        if ready.status != 200:
+                            continue
                 print(json.dumps({"installed": True, **metadata, "health": "http://127.0.0.1:8080/health",
                                   "sync": "Acompanhe scheduler.lastSuccessAt/lastError até a primeira sincronização terminar."}, indent=2))
                 return 0
         except (OSError, ValueError):
             pass
         time.sleep(1)
-    raise RuntimeError("Serviços carregados, mas API local não iniciou em 90 segundos; confira Library/Logs/MarcaFlow.")
+    raise RuntimeError("Serviços carregados, mas API local ou túnel não ficaram prontos em 90 segundos; confira Library/Logs/MarcaFlow.")
 
 
 if __name__ == "__main__":

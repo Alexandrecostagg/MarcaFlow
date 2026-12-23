@@ -8,7 +8,7 @@ function scan(dir) {
     else if (suspicious.some(pattern => pattern.test(fs.readFileSync(file, 'utf8')))) throw new Error(`Possível segredo em ${file}. Revise localmente antes de publicar.`);
   }
 }
-scan('public'); scan('functions');
+scan('public'); scan('functions'); scan('workers');
 const headers = fs.readFileSync('public/_headers', 'utf8');
 if (!headers.includes('Content-Security-Policy:') || /script-src[^;]*(?:unsafe-eval|unsafe-inline)/.test(headers)) throw new Error('Política de scripts ausente ou permissiva.');
 console.log('Verificação de segredos e política de scripts concluída.');

@@ -196,14 +196,18 @@ function getRecommendation(riskCounts) {
  * @param {Object} analysis - Análise dos resultados
  * @returns {string} HTML do relatório
  */
-function renderSearchReport(analysis, sourceLabel = "Comparação com a carteira") {
+function renderSearchReport(analysis, sourceLabel = "Comparação com a carteira", { partialIndex = false } = {}) {
   const tone = { Alto: "red", Médio: "amber", Baixo: "green" };
+  const recommendation = partialIndex && !analysis.highRisk && !analysis.mediumRisk
+    ? "Não foram encontrados conflitos nas edições indexadas. Complemente a pesquisa na base oficial do INPI."
+    : analysis.recommendation;
 
   return `
     <div class="proposal-summary">
       <span class="badge violet">${escapeHtml(sourceLabel)}</span>
       <h3>${escapeHtml(analysis.brand)}</h3>
       <p class="subtle">Classes: ${escapeHtml(analysis.classes.join(", "))}</p>
+      ${partialIndex ? '<p class="subtle">Esta consulta cobre somente as edições importadas da RPI, não todo o histórico de marcas do INPI.</p>' : ''}
       
       <div class="risk-summary" style="margin: 15px 0;">
         <span class="badge red">${analysis.highRisk} alto</span>
@@ -213,7 +217,7 @@ function renderSearchReport(analysis, sourceLabel = "Comparação com a carteira
       </div>
 
       <div class="notice ${analysis.highRisk > 0 ? '' : 'quiet'}">
-        <strong>Recomendação:</strong> ${escapeHtml(analysis.recommendation)}
+        <strong>Recomendação:</strong> ${escapeHtml(recommendation)}
       </div>
 
       <div class="candidate-list" style="margin-top: 15px;">
@@ -275,7 +279,7 @@ function runPortfolioOrRemoteSearch(searchForm, { remote = false } = {}) {
     .then(results => {
       const analysis = analyzeResults(brand, classes, results);
       if (resultContainer) {
-        resultContainer.innerHTML = renderSearchReport(analysis, sourceLabel);
+        resultContainer.innerHTML = renderSearchReport(analysis, sourceLabel, { partialIndex: remote });
         resultContainer.querySelectorAll("[data-go]").forEach(button => {
           button.addEventListener("click", () => {
             window.view = button.dataset.go;

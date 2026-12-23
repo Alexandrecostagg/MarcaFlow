@@ -3,7 +3,9 @@ FROM python:3.12-slim
 WORKDIR /app
 
 COPY baixar_rpi.py ./
+COPY monitorar_rpi.py ./
 COPY services/inpi-index/inpi_core.py ./services/inpi-index/inpi_core.py
+COPY services/inpi-index/rpi_sync.py ./services/inpi-index/rpi_sync.py
 COPY services/inpi-index/server.py ./services/inpi-index/server.py
 
 ENV BIND_HOST=0.0.0.0 \

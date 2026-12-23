@@ -7,7 +7,7 @@
     "test": "node tests/run.js && node --test tests/*.test.js",
     "test:watch": "node --test --watch tests/*.test.js",
     "test:ci": "npm test",
-    "lint": "eslint public functions scripts tests tools eslint.config.js",
+    "lint": "eslint public functions scripts tests tools workers eslint.config.js",
     "build": "node scripts/build.js",
     "dev": "node scripts/serve.js",
     "deploy": "node scripts/deploy.js",

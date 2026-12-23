@@ -32,6 +32,10 @@ jobs:
       - run: npm ci
       - run: npm run test:toolchain
       - run: npm run check
+      - name: Validar Worker privado INPI sem publicar
+        run: npx wrangler deploy --dry-run --config workers/inpi-bridge/wrangler.toml
+      - name: Compilar Functions do Pages sem publicar
+        run: npx wrangler pages functions build --outdir "$RUNNER_TEMP/marcaflow-functions"
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
       - uses: actions/upload-artifact@v4
         if: always()

@@ -158,6 +158,35 @@ class AutomationTests(unittest.TestCase):
             with sqlite3.connect(runtime / "data/inpi-index.db") as conn:
                 self.assertEqual(conn.execute("SELECT value FROM sample").fetchone()[0], "runtime-newer")
 
+            secrets = runtime / "secrets"
+            secrets.mkdir()
+            (secrets / "inpi-service-token").write_text("synthetic-" + "x" * 32)
+            (secrets / "cloudflare-tunnel-token").write_text("synthetic-tunnel-token")
+            with patch.object(installer.shutil, "which", return_value="/opt/homebrew/bin/cloudflared"):
+                installed = installer.prepare_install(project, root / "Library", "/usr/bin/python3", "/usr/local/bin/node")
+            self.assertEqual(len(installed["agents"]), 3)
+            tunnel = plistlib.loads(Path(installed["agents"][2]).read_bytes())
+            self.assertTrue(tunnel["KeepAlive"])
+            self.assertIn("--token-file", tunnel["ProgramArguments"])
+            self.assertNotIn("synthetic-tunnel-token", json.dumps(tunnel))
+            origin = plistlib.loads(Path(installed["agents"][0]).read_bytes())
+            self.assertTrue(origin["EnvironmentVariables"]["INPI_SERVICE_TOKEN_FILE"].endswith("/inpi-service-token"))
+
+    def test_origin_reads_private_token_file_and_never_falls_back_when_file_is_invalid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "token"
+            token = "synthetic-" + "x" * 32
+            path.write_text(token)
+            self.assertEqual(inpi_server.read_service_token({"INPI_SERVICE_TOKEN_FILE": str(path)}), token)
+            path.write_text("")
+            with self.assertRaises(RuntimeError):
+                inpi_server.read_service_token({"INPI_SERVICE_TOKEN_FILE": str(path)})
+            with self.assertRaises(RuntimeError):
+                inpi_server.read_service_token({"INPI_SERVICE_TOKEN_FILE": str(path), "INPI_SERVICE_TOKEN": token})
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                inpi_server.read_service_token({"INPI_SERVICE_TOKEN_FILE": str(path)})
+
 
 if __name__ == "__main__":
     unittest.main()
