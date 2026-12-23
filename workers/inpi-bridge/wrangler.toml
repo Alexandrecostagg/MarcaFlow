@@ -3,10 +3,8 @@ main = "src/index.js"
 compatibility_date = "2026-12-23"
 workers_dev = false
 preview_urls = false
+# No plano gratuito, usar o limite de CPU da plataforma, sem [limits] customizado.
 
 [[vpc_services]]
 binding = "INPI_ORIGIN"
 service_id = "01a2a449-ed51-7b81-8d9c-474c1131df5d"
-
-[limits]
-cpu_ms = 10
