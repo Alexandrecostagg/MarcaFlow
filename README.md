@@ -6,7 +6,7 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 
 - **Site e API:** Cloudflare Pages, projeto `marcaflow`, [versão pública](https://marcaflow.pages.dev).
 - **Login e banco:** Firebase Authentication e Cloud Firestore, projeto `marcaflow-inpi`.
-- **Monitor RPI:** scripts Python executados localmente. O agendamento macOS depende da instalação explícita.
+- **Monitor RPI:** serviço Python local, índice SQLite FTS5 e vigília a cada 30 minutos. A instalação macOS usa um snapshot no `Library/Application Support/MarcaFlow`, fora de `Documents`.
 - **Render:** não há serviço ou configuração do Render identificado neste repositório. Não é necessário migrar o banco para trabalhar neste plano.
 
 ## O que está implementado
@@ -62,6 +62,8 @@ As listas de Clientes e Processos exibem 25 itens por página. A busca consulta 
 
 A CI executa lint, testes, build, testes Python, regras no emulador, auditoria de dependências e verificação de segredos/CSP. A `main` exige PR e quatro checks do GitHub Actions: qualidade em Node 22/24, regras Firestore e segurança. A proteção também vale para administradores, bloqueia force push/exclusão e exige a branch atualizada. A publicação é uma ação explícita via `workflow_dispatch`, na `main`, com o ambiente `production`.
 
+Pushes em `main`, `develop` e `codex/**`, além de PRs para `main`/`develop`, disparam a qualidade. Use `gh workflow run ci-cd.yml --ref <branch> -f deploy=false` se uma integração não gerar eventos. Confira os quatro checks no SHA atual antes de mesclar; o monitor de produção também reprova se eles estiverem ausentes, pendentes ou falhando.
+
 Credenciais necessárias no GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` e `FIREBASE_SERVICE_ACCOUNT`. Valores ausentes interrompem a publicação. Nunca coloque a conta de serviço no código, no frontend ou no Git.
 
 Alternativamente, `npm run deploy:local` usa as sessões já autenticadas de Firebase CLI e Wrangler no computador do operador, exige checkout limpo na `main` e executa as mesmas verificações, incluindo autenticação no emulador. Essa opção é bloqueada na CI. Não exige criar credenciais permanentes para esta publicação.
@@ -74,7 +76,9 @@ Consulte [GUIDE.md](GUIDE.md) para recuperação, homologação e pendências op
 
 ## Continuidade operacional
 
-O workflow `MarcaFlow production monitor` verifica endpoints públicos pelo GitHub Actions a cada 30 minutos, sem credenciais ou acesso aos clientes. `npm run monitor:production` executa a mesma conferência manualmente. Não mede readiness do banco nem o sucesso do backup.
+O workflow `MarcaFlow production monitor` agenda verificações a cada 30 minutos, sujeitas aos atrasos do GitHub Actions. Confere os endpoints públicos e, com o token temporário do próprio workflow, os quatro checks de qualidade do commit atual. `npm run monitor:production` executa somente a conferência HTTP, sem credenciais. Não mede readiness do banco nem o sucesso do backup.
+
+No macOS, execute `zsh instalar_agendamento_macos.sh` para instalar o índice/RPI com reinício automático e um monitor HTTP local complementar a cada 30 minutos. A instalação copia o índice existente pela API consistente do SQLite e preserva os dados já instalados em reinstalações. A API escuta somente em `http://127.0.0.1:8080`; confira `scheduler.lastSuccessAt` e `lastError` em `/health`. Relatórios e estado ficam em `~/Library/Application Support/MarcaFlow/rpi/relatorios`; logs, em `~/Library/Logs/MarcaFlow`. Reinstale após atualizar o código. O Mac precisa estar ligado, com a sessão iniciada e conectado; isso não hospeda o backend para o site público. Consulte [o procedimento RPI](services/inpi-index/README.md).
 
 A transferência privada ao R2 está preparada em `npm run backup:upload -- --input copia.mfbak`: o padrão é simulação; `--execute` exige o destino dedicado autorizado. Faz download completo e verifica SHA-256 antes de publicar o recibo. A política de backup diário vem desativada em `ops/backup-policy.example.json`; chave privada fica fora do gerador. Retenção está em simulação, sem exclusão automática. Consulte o GUIDE para ativação, dependência do Mac, custos e limites do monitoramento.
 

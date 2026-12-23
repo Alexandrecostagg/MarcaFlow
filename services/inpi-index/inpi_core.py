@@ -369,6 +369,8 @@ class InpiIndexStore:
                         (disp_id, number, rpi_id, pub_iso, disp["code"], disp["name"], disp["complementaryText"]),
                     )
 
+            if not rpi_id or not pub_iso or total == 0:
+                raise ValueError("XML sem processos; edição não foi indexada.")
             conn.execute(
                 """
                 INSERT INTO editions (rpi, publication_date, imported_at, source_sha256, total_processes, source_name)
@@ -382,8 +384,9 @@ class InpiIndexStore:
                 """,
                 (rpi_id, pub_iso, now_iso, digest, total, source_name or xml_file.name),
             )
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_rpi', ?)", (rpi_id,))
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_publication_date', ?)", (pub_iso,))
+            latest = conn.execute("SELECT rpi, publication_date FROM editions ORDER BY publication_date DESC, CAST(rpi AS INTEGER) DESC LIMIT 1").fetchone()
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_rpi', ?)", (latest["rpi"],))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_publication_date', ?)", (latest["publication_date"],))
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_synced_at', ?)", (now_iso,))
             editions_count = conn.execute("SELECT COUNT(*) FROM editions").fetchone()[0]
 
@@ -438,6 +441,7 @@ class InpiIndexStore:
         with self._connect() as conn:
             meta_rows = {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM meta")}
             editions = [dict(row) for row in conn.execute("SELECT * FROM editions ORDER BY publication_date DESC, rpi DESC LIMIT 12")]
+            editions_count = conn.execute("SELECT COUNT(*) FROM editions").fetchone()[0]
             total_processes = conn.execute("SELECT COUNT(*) FROM processes").fetchone()[0]
         return {
             "ok": True,
@@ -445,7 +449,8 @@ class InpiIndexStore:
             "lastPublicationDate": meta_rows.get("last_publication_date", ""),
             "lastSyncedAt": meta_rows.get("last_synced_at", ""),
             "totalProcesses": total_processes,
-            "editionsCount": len(editions),
+            "editionsCount": editions_count,
+            "coverage": "imported-editions-only",
             "editions": editions,
         }
 

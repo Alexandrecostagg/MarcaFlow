@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from baixar_rpi import download_latest_rpi  # noqa: E402
+from monitorar_rpi import load_portfolio, write_report  # noqa: E402
+from rpi_sync import sync_latest_rpi  # noqa: E402
 from inpi_core import (  # noqa: E402
     InpiIndexStore,
     analyze_findings_with_ai,
@@ -28,24 +29,69 @@ from inpi_core import (  # noqa: E402
 MAX_JSON_BYTES = 512 * 1024
 
 
-def sync_latest_rpi(store: InpiIndexStore, work_dir: Path) -> dict:
-    status = store.get_status()
-    download = download_latest_rpi(work_dir, skip_if_known=status.get("lastRpi") or None)
-    if not download["downloaded"] and status.get("lastRpi") == download.get("rpi"):
-        return {"updated": False, "rpi": status["lastRpi"], **status}
-    ingested = store.ingest_rpi_xml(download["xmlPath"], source_name=download["xmlPath"].name)
-    return {"updated": True, **ingested}
-
-
 class RpiWatcher(threading.Thread):
-    def __init__(self, store: InpiIndexStore, work_dir: Path, interval_seconds: int = 1800):
+    def __init__(self, store: InpiIndexStore, work_dir: Path, interval_seconds: int = 1800, *,
+                 portfolio_path: Optional[Path] = None, reports_dir: Optional[Path] = None):
         super().__init__(daemon=True)
         self.store = store
         self.work_dir = work_dir
         self.interval_seconds = max(300, interval_seconds)
         self.last_error = ""
         self.last_check_at = ""
+        self.last_success_at = ""
+        self.portfolio_path = portfolio_path
+        self.reports_dir = reports_dir
+        self.portfolio_status = "not-configured"
+        self.sync_lock = threading.Lock()
         self._stop_event = threading.Event()
+        if reports_dir:
+            try:
+                previous = json.loads((reports_dir / "rpi-status.json").read_text(encoding="utf-8"))
+                self.last_check_at = previous.get("lastCheckAt", "")
+                self.last_success_at = previous.get("lastSuccessAt", "")
+                self.last_error = previous.get("lastError", "")
+            except (OSError, ValueError):
+                pass
+
+    def status(self) -> dict:
+        return {"enabled": True, "intervalSeconds": self.interval_seconds, "lastCheckAt": self.last_check_at,
+                "lastSuccessAt": self.last_success_at, "lastError": self.last_error, "portfolioStatus": self.portfolio_status}
+
+    def report_edition(self, rpi: str) -> None:
+        if not self.portfolio_path or not self.reports_dir:
+            return
+        portfolio = load_portfolio(self.portfolio_path, allow_empty=True)
+        if not portfolio:
+            self.portfolio_status = "empty"
+            return
+        self.portfolio_status = "configured"
+        report_path = self.reports_dir / f"monitoramento-RPI-{rpi}.json"
+        # Reprocessar também quando o operador atualizar a carteira monitorada.
+        if report_path.exists() and report_path.stat().st_mtime >= self.portfolio_path.stat().st_mtime:
+            return
+        report = self.store.analyze_portfolio(list(portfolio.values()), rpi=rpi)
+        report["generatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        report["officialPortal"] = "https://revistas.inpi.gov.br/rpi/"
+        write_report(report, self.reports_dir)
+
+    def sync_once(self) -> dict:
+        with self.sync_lock:
+            self.last_check_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            try:
+                result = sync_latest_rpi(self.store, self.work_dir, on_edition=self.report_edition)
+                self.last_success_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                self.last_error = ""
+                return result
+            except Exception as error:
+                self.last_error = str(error)
+                raise
+            finally:
+                if self.reports_dir:
+                    self.reports_dir.mkdir(parents=True, exist_ok=True)
+                    target = self.reports_dir / "rpi-status.json"
+                    temporary = target.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(self.status(), ensure_ascii=False) + "\n", encoding="utf-8")
+                    temporary.replace(target)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -53,9 +99,7 @@ class RpiWatcher(threading.Thread):
     def run(self) -> None:
         while not self._stop_event.is_set():
             try:
-                self.last_check_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                sync_latest_rpi(self.store, self.work_dir)
-                self.last_error = ""
+                self.sync_once()
             except Exception as error:
                 self.last_error = str(error)
             self._stop_event.wait(self.interval_seconds)
@@ -113,12 +157,11 @@ def create_handler(
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/health":
                 status = store.get_status()
+                status["instanceId"] = os.environ.get("INPI_INSTANCE_ID", "")
                 if watcher:
-                    status["scheduler"] = {
-                        "enabled": True,
-                        "lastCheckAt": watcher.last_check_at,
-                        "lastError": watcher.last_error,
-                    }
+                    status["scheduler"] = watcher.status()
+                    if watcher.last_error or not watcher.last_success_at:
+                        status["ok"] = False
                 self._send_json(status, 200)
                 return
 
@@ -170,7 +213,7 @@ def create_handler(
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/rpi/sync":
                 try:
-                    result = sync_latest_rpi(store, resolved_dir)
+                    result = watcher.sync_once() if watcher else sync_latest_rpi(store, resolved_dir)
                     self._send_json(result, 200)
                 except Exception as error:
                     self._send_json({"error": f"Falha ao sincronizar RPI: {error}"}, 502)
@@ -214,12 +257,17 @@ def main() -> int:
     watcher = None
     if os.environ.get("ENABLE_RPI_WATCHER", "true").lower() == "true":
         interval = int(os.environ.get("RPI_WATCH_INTERVAL_SECONDS", "1800"))
-        watcher = RpiWatcher(store, download_dir, interval_seconds=interval)
-        watcher.start()
+        portfolio_path = os.environ.get("INPI_PORTFOLIO_PATH")
+        reports_dir = os.environ.get("INPI_REPORTS_DIR")
+        watcher = RpiWatcher(store, download_dir, interval_seconds=interval,
+                             portfolio_path=Path(portfolio_path) if portfolio_path else None,
+                             reports_dir=Path(reports_dir) if reports_dir else None)
 
     handler = create_handler(store, service_token=service_token, work_dir=download_dir, watcher=watcher)
     server = ThreadingHTTPServer((host, port), handler)
-    print(f"MarcaFlow INPI Index em http://{host}:{port} (db={db_path})")
+    if watcher:
+        watcher.start()
+    print(f"MarcaFlow INPI Index em http://{host}:{port} (db={db_path})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
