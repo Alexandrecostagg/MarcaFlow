@@ -1,5 +1,6 @@
 name = "marcaflow"
 compatibility_date = "2026-06-02"
+compatibility_flags = ["fetch_redirect_error"]
 pages_build_output_dir = "public"
 
 [[services]]
