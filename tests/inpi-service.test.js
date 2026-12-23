@@ -99,3 +99,17 @@ test('inpi-search e inpi-monitor encaminham consultas autenticadas para INPI_IND
   assert.equal(sentBody.processes[0].brand, 'AURORA');
   assert.equal(sentBody.processes[0].cpfSecreto, undefined);
 });
+
+test('Firebase JWT é validado antes da chamada ao binding privado e a busca usa o token do serviço', async () => {
+  let called = 0;
+  const env = { INPI_SERVICE_TOKEN: 'private-token', INPI_INDEX: { async fetch(url, init) {
+    called++;
+    assert.equal(new URL(url).hostname, 'marcaflow-inpi.internal');
+    assert.equal(init.headers.authorization, 'Bearer private-token');
+    return Response.json({ lastRpi: '3000', results: [] });
+  } } };
+  assert.equal((await searchGet({ request: new Request('https://example.invalid/api/inpi-search?q=AURORA'), env })).status, 401);
+  assert.equal(called, 0);
+  assert.equal((await searchGet({ request: new Request('https://example.invalid/api/inpi-search?q=AURORA', { headers: { authorization: `Bearer ${token()}` } }), env })).status, 200);
+  assert.equal(called, 1);
+});

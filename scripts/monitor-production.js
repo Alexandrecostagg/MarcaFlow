@@ -7,6 +7,7 @@ export async function monitorProduction({ fetchImpl = fetch, timeoutMs = 10000 }
   const probes = [
     { name: 'site', path: '/', status: 200, valid: async response => (await response.text()).includes('<title>MarcaFlow') },
     { name: 'liveness', path: '/api/health', status: 200, valid: async response => (await response.json()).status === 'ok' },
+    { name: 'inpi-readiness', path: '/api/inpi-health', status: 200, valid: async response => (await response.json()).status === 'ok' },
     { name: 'build', path: '/build-info.json', status: 200, valid: async response => {
       const value = await response.json();
       return typeof value.version === 'string' && /^[a-f0-9]{40}$/.test(value.commit) && /^[a-f0-9]{64}$/.test(value.sourceHash);

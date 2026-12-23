@@ -151,6 +151,14 @@ class MonitorTests(unittest.TestCase):
                 with urllib.request.urlopen(f"{base}/health") as res:
                     health = json.loads(res.read().decode("utf-8"))
                 self.assertEqual(health["lastRpi"], "2999")
+                self.assertTrue(health["authRequired"])
+
+                with self.assertRaises(urllib.error.HTTPError) as readiness_error:
+                    urllib.request.urlopen(f"{base}/ready")
+                self.assertEqual(readiness_error.exception.code, 401)
+                ready = urllib.request.Request(f"{base}/ready", headers={"Authorization": "Bearer token-segredo"})
+                with urllib.request.urlopen(ready) as response:
+                    self.assertTrue(json.load(response)["ok"])
 
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(f"{base}/search?q=paixao")

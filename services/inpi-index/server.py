@@ -29,6 +29,19 @@ from inpi_core import (  # noqa: E402
 MAX_JSON_BYTES = 512 * 1024
 
 
+def read_service_token(environ=None) -> str:
+    env = os.environ if environ is None else environ
+    token_file = env.get("INPI_SERVICE_TOKEN_FILE")
+    if token_file:
+        if env.get("INPI_SERVICE_TOKEN"):
+            raise RuntimeError("Configure somente uma origem do token INPI.")
+        token = Path(token_file).read_text(encoding="utf-8").strip()
+        if len(token) < 32:
+            raise RuntimeError("Arquivo de token INPI vazio ou inválido; serviço não iniciado.")
+        return token
+    return env.get("INPI_SERVICE_TOKEN", "").strip()
+
+
 class RpiWatcher(threading.Thread):
     def __init__(self, store: InpiIndexStore, work_dir: Path, interval_seconds: int = 1800, *,
                  portfolio_path: Optional[Path] = None, reports_dir: Optional[Path] = None):
@@ -153,20 +166,29 @@ def create_handler(
                 raise ValueError("JSON deve ser um objeto.")
             return data
 
+        def _health(self) -> dict:
+            status = store.get_status()
+            status["authRequired"] = bool(service_token)
+            status["instanceId"] = os.environ.get("INPI_INSTANCE_ID", "")
+            if watcher:
+                status["scheduler"] = watcher.status()
+                if watcher.last_error or not watcher.last_success_at:
+                    status["ok"] = False
+            return status
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/health":
-                status = store.get_status()
-                status["instanceId"] = os.environ.get("INPI_INSTANCE_ID", "")
-                if watcher:
-                    status["scheduler"] = watcher.status()
-                    if watcher.last_error or not watcher.last_success_at:
-                        status["ok"] = False
-                self._send_json(status, 200)
+                self._send_json(self._health(), 200)
                 return
 
             if not self._authorized():
                 self._send_json({"error": "Autenticação obrigatória do serviço."}, 401)
+                return
+
+            if parsed.path == "/ready":
+                status = self._health()
+                self._send_json(status, 200 if status["ok"] and status["totalProcesses"] > 0 else 503)
                 return
 
             if parsed.path == "/search":
@@ -249,7 +271,7 @@ def main() -> int:
     port = int(os.environ.get("PORT", "8080"))
     db_path = Path(os.environ.get("INPI_DB_PATH", "/data/inpi-index.db"))
     download_dir = Path(os.environ.get("INPI_DOWNLOAD_DIR", "/data/rpis"))
-    service_token = os.environ.get("INPI_SERVICE_TOKEN", "").strip()
+    service_token = read_service_token()
     if host not in ("127.0.0.1", "localhost", "::1") and not service_token and os.environ.get("ALLOW_UNAUTHENTICATED") != "true":
         raise RuntimeError("Defina INPI_SERVICE_TOKEN ao expor o serviço fora de loopback.")
 

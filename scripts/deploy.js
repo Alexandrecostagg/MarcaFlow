@@ -19,5 +19,6 @@ runNpm(['run', 'check']);
 runNpm(['run', 'test:rules']);
 runNpm(['run', 'test:auth']);
 run(process.execPath, ['node_modules/firebase-tools/lib/bin/firebase.js', 'deploy', '--only', 'firestore:rules', '--project', 'marcaflow-inpi', '--non-interactive']);
+run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'deploy', '--config', 'workers/inpi-bridge/wrangler.toml']);
 run(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'pages', 'deploy', 'public/', '--project-name', 'marcaflow', '--branch', 'main']);
 await verifyDeploy('https://marcaflow.pages.dev');

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 
 async function checkBuildOnce(base, expected, fetchImpl) {
-  for (const route of ['/', '/api/health', '/build-info.json']) {
+  for (const route of ['/', '/api/health', '/api/inpi-health', '/build-info.json']) {
     const response = await fetchImpl(new URL(route, base), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`Falha HTTP em ${route}: ${response.status}`);
     if (route === '/api/health' && (await response.json()).status !== 'ok') throw new Error('A função de saúde não respondeu corretamente.');
+    if (route === '/api/inpi-health' && (await response.json()).status !== 'ok') throw new Error('O índice INPI não respondeu corretamente pela conexão privada.');
     if (route === '/build-info.json') {
       const live = await response.json();
       if (live.commit !== expected.commit || live.sourceHash !== expected.sourceHash) throw new Error('A versão publicada difere do build validado.');

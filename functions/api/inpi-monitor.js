@@ -2,16 +2,9 @@ import {
   json,
   authenticateRequest,
   readLimitedJson,
-  sanitizeText,
-  resolveBackendBaseUrl
+  sanitizeText
 } from "../_shared/firebase-auth.js";
-
-function serviceHeaders(env, hasBody = false) {
-  const headers = { accept: "application/json" };
-  if (hasBody) headers["content-type"] = "application/json";
-  if (env.INPI_SERVICE_TOKEN) headers.authorization = `Bearer ${env.INPI_SERVICE_TOKEN}`;
-  return headers;
-}
+import { inpiBackend } from '../_shared/inpi-backend.js';
 
 function sanitizeProcesses(rawList) {
   if (!Array.isArray(rawList)) return [];
@@ -32,14 +25,14 @@ export async function onRequestGet(context) {
   if (!auth.ok) return auth.response;
 
   const env = context.env || {};
-  const baseUrl = resolveBackendBaseUrl(env.INPI_INDEX_URL);
-  if (!baseUrl) {
+  const backend = inpiBackend(env);
+  if (!backend.configured) {
     return json({ configured: false, ok: false, fallback: true }, 200);
   }
+  if (!backend.ready) return json({ configured: true, ok: false, fallback: true, error: 'Autenticação do serviço INPI não configurada.' }, 200);
 
-  const response = await fetch(`${baseUrl}/health`, {
+  const response = await backend.fetch('/ready', {
     method: "GET",
-    headers: serviceHeaders(env),
     signal: AbortSignal.timeout(8000)
   }).catch(() => null);
 
@@ -55,10 +48,10 @@ export async function onRequestPost(context) {
   if (!auth.ok) return auth.response;
 
   const env = context.env || {};
-  const baseUrl = resolveBackendBaseUrl(env.INPI_INDEX_URL);
-  if (!baseUrl) {
+  const backend = inpiBackend(env);
+  if (!backend.ready) {
     return json({
-      error: "Serviço próprio de monitoramento RPI (INPI_INDEX_URL) não configurado.",
+      error: "Serviço próprio de monitoramento RPI ou autenticação do serviço não configurados.",
       fallback: true
     }, 503);
   }
@@ -67,9 +60,8 @@ export async function onRequestPost(context) {
   if (errorResponse) return errorResponse;
 
   if (payload.syncFirst) {
-    const syncRes = await fetch(`${baseUrl}/rpi/sync`, {
+    const syncRes = await backend.fetch('/rpi/sync', {
       method: "POST",
-      headers: serviceHeaders(env),
       signal: AbortSignal.timeout(30000)
     }).catch(() => null);
     if (!syncRes || !syncRes.ok) {
@@ -80,9 +72,9 @@ export async function onRequestPost(context) {
 
   const processes = sanitizeProcesses(payload.processes);
   const requestedRpi = sanitizeText(payload.rpi).slice(0, 40);
-  const analyzeRes = await fetch(`${baseUrl}/portfolio/analyze`, {
+  const analyzeRes = await backend.fetch('/portfolio/analyze', {
     method: "POST",
-    headers: serviceHeaders(env, true),
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ processes, ...(requestedRpi ? { rpi: requestedRpi } : {}) }),
     signal: AbortSignal.timeout(30000)
   }).catch(() => null);

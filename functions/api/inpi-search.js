@@ -2,23 +2,15 @@ import {
   json,
   authenticateRequest,
   readLimitedJson,
-  sanitizeText,
-  resolveBackendBaseUrl
+  sanitizeText
 } from "../_shared/firebase-auth.js";
-
-function backendHeaders(env) {
-  const headers = { accept: "application/json" };
-  if (env.INPI_SERVICE_TOKEN) {
-    headers.authorization = `Bearer ${env.INPI_SERVICE_TOKEN}`;
-  }
-  return headers;
-}
+import { inpiBackend } from '../_shared/inpi-backend.js';
 
 async function queryBackend(env, { q, classes, number, limit }) {
-  const baseUrl = resolveBackendBaseUrl(env.INPI_INDEX_URL);
-  if (!baseUrl) {
+  const backend = inpiBackend(env);
+  if (!backend.ready) {
     return json({
-      error: "Serviço próprio de índice INPI (INPI_INDEX_URL) não configurado.",
+      error: "Serviço próprio de índice INPI ou autenticação do serviço não configurados.",
       fallback: true,
       results: []
     }, 503);
@@ -40,9 +32,8 @@ async function queryBackend(env, { q, classes, number, limit }) {
   if (cleanNumber) params.set("number", cleanNumber);
   if (cleanClasses) params.set("classes", cleanClasses);
 
-  const response = await fetch(`${baseUrl}/search?${params.toString()}`, {
+  const response = await backend.fetch(`/search?${params.toString()}`, {
     method: "GET",
-    headers: backendHeaders(env),
     signal: AbortSignal.timeout(12000)
   }).catch(() => null);
 

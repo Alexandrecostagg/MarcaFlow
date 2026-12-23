@@ -4,6 +4,7 @@ import { monitorProduction } from '../scripts/monitor-production.js';
 const fixtures = {
   '/': ['<title>MarcaFlow | Gestão INPI</title>', 200],
   '/api/health': [JSON.stringify({ status: 'ok' }), 200],
+  '/api/inpi-health': [JSON.stringify({ status: 'ok' }), 200],
   '/build-info.json': [JSON.stringify({ version: '2.0.0', commit: 'a'.repeat(40), sourceHash: 'b'.repeat(64) }), 200],
   '/api/agent': ['{}', 401]
 };
@@ -20,7 +21,7 @@ function fake(changes = {}) {
 }
 test('monitor valida site, liveness, metadados e rejeição sem login', async () => {
   const result = await monitorProduction({ fetchImpl: fake() });
-  assert.equal(result.ok, true); assert.equal(result.checks.length, 4);
+  assert.equal(result.ok, true); assert.equal(result.checks.length, 5);
 });
 test('falha HTTP e metadados corrompidos são detectados sem expor a resposta', async () => {
   const result = await monitorProduction({ fetchImpl: fake({ '/': ['SEGREDO-SINTETICO', 503], '/build-info.json': ['{}', 200] }) });

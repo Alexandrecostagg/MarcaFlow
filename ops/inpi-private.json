@@ -1,0 +1,15 @@
+{
+  "accountId": "8f0d2ed7851f91dd1efbaa53af71323d",
+  "tunnelId": "a595f8b1-85b5-4179-aac5-d3a89c44c3d4",
+  "tunnelName": "marcaflow-inpi",
+  "vpcServiceId": "01a2a449-ed51-7b81-8d9c-474c1131df5d",
+  "worker": "marcaflow-inpi-bridge",
+  "pagesBinding": "INPI_INDEX",
+  "origin": {
+    "address": "127.0.0.1",
+    "port": 8080
+  },
+  "publicOrigin": false,
+  "costPolicy": "No paid resource or plan change; Tunnel included, Service Bindings no added cost, VPC free during current beta",
+  "configuredAt": "2026-12-23T19:06:33.916Z"
+}
