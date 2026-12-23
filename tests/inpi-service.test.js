@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, createSign } from 'node:crypto';
+import { onRequestGet as searchGet, onRequestPost as searchPost } from '../functions/api/inpi-search.js';
+import { onRequestGet as monitorGet, onRequestPost as monitorPost } from '../functions/api/inpi-monitor.js';
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = keys.publicKey.export({ format: 'jwk' });
+jwk.kid = 'test-inpi';
+const now = Math.floor(Date.now() / 1000);
+
+function token(claims = {}, header = {}) {
+  const parts = [
+    Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'test-inpi', ...header })).toString('base64url'),
+    Buffer.from(JSON.stringify({ sub: 'synthetic-inpi-user', aud: 'marcaflow-inpi', iss: 'https://securetoken.google.com/marcaflow-inpi', iat: now - 10, exp: now + 300, ...claims })).toString('base64url')
+  ];
+  parts.push(createSign('RSA-SHA256').update(parts.join('.')).sign(keys.privateKey).toString('base64url'));
+  return parts.join('.');
+}
+
+const originalFetch = globalThis.fetch;
+test.after(() => { globalThis.fetch = originalFetch; });
+
+let backendMock = null;
+globalThis.fetch = async (url, init) => {
+  if (url === 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com') {
+    return new Response(JSON.stringify({ keys: [jwk] }));
+  }
+  if (backendMock && String(url).startsWith('https://inpi-index.example.invalid')) {
+    return backendMock(String(url), init);
+  }
+  throw new Error(`Unexpected fetch URL: ${url}`);
+};
+
+test('inpi-search e inpi-monitor exigem Firebase JWT válido', async () => {
+  assert.equal((await searchGet({ request: new Request('https://example.invalid/api/inpi-search?q=AURORA'), env: {} })).status, 401);
+  assert.equal((await searchPost({ request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', body: '{"brand":"AURORA"}' }), env: {} })).status, 401);
+  assert.equal((await monitorGet({ request: new Request('https://example.invalid/api/inpi-monitor'), env: {} })).status, 401);
+  assert.equal((await monitorPost({ request: new Request('https://example.invalid/api/inpi-monitor', { method: 'POST', body: '{"processes":[]}' }), env: {} })).status, 401);
+});
+
+test('ausência de INPI_INDEX_URL retorna estado explícito e fallback seguro', async () => {
+  const bearer = token();
+  const sRes = await searchPost({
+    request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', headers: { authorization: `Bearer ${bearer}` }, body: '{"brand":"AURORA","classes":["35"]}' }),
+    env: {}
+  });
+  assert.equal(sRes.status, 503);
+  assert.equal((await sRes.json()).fallback, true);
+
+  const mGet = await monitorGet({ request: new Request('https://example.invalid/api/inpi-monitor', { headers: { authorization: `Bearer ${bearer}` } }), env: {} });
+  assert.equal(mGet.status, 200);
+  assert.deepEqual(await mGet.json(), { configured: false, ok: false, fallback: true });
+
+  const mPost = await monitorPost({
+    request: new Request('https://example.invalid/api/inpi-monitor', { method: 'POST', headers: { authorization: `Bearer ${bearer}` }, body: '{"processes":[]}' }),
+    env: {}
+  });
+  assert.equal(mPost.status, 503);
+  assert.equal((await mPost.json()).fallback, true);
+});
+
+test('inpi-search e inpi-monitor encaminham consultas autenticadas para INPI_INDEX_URL com INPI_SERVICE_TOKEN e sanitizam carteira', async t => {
+  const captured = [];
+  backendMock = async (url, init) => {
+    captured.push({ url, init });
+    if (url.includes('/search?')) {
+      return new Response(JSON.stringify({ lastRpi: '2999', results: [{ number: '930000123', brand: 'AURORA', classes: ['35'], holders: 'TITULAR X' }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ rpi: '2999', publicationDate: '2026-12-11', movements: [], collisions: [], aiAnalysis: { summary: 'Ok', fallback: false } }), { status: 200 });
+  };
+  t.after(() => { backendMock = null; });
+
+  const bearer = token();
+  const env = { INPI_INDEX_URL: 'https://inpi-index.example.invalid/', INPI_SERVICE_TOKEN: 'backend-secret' };
+
+  const searchRes = await searchPost({
+    request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', headers: { authorization: `Bearer ${bearer}` }, body: JSON.stringify({ brand: 'AURORA\n', classes: ['35'], limit: 15 }) }),
+    env
+  });
+  assert.equal(searchRes.status, 200);
+  const searchJson = await searchRes.json();
+  assert.equal(searchJson.fallback, false);
+  assert.equal(searchJson.results[0].number, '930000123');
+  assert.equal(captured[0].init.headers.authorization, 'Bearer backend-secret');
+  assert.match(captured[0].url, /q=AURORA/);
+
+  const monRes = await monitorPost({
+    request: new Request('https://example.invalid/api/inpi-monitor', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ processes: [{ id: 'p1', number: '930.000-123', brand: 'AURORA<script>x</script>', classes: '35', cpfSecreto: '000.000.000-00' }] })
+    }),
+    env
+  });
+  assert.equal(monRes.status, 200);
+  const sentBody = JSON.parse(captured[1].init.body);
+  assert.equal(sentBody.processes[0].number, '930000123');
+  assert.equal(sentBody.processes[0].brand, 'AURORA');
+  assert.equal(sentBody.processes[0].cpfSecreto, undefined);
+});

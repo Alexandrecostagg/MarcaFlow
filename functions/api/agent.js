@@ -1,3 +1,10 @@
+import {
+  json,
+  authenticateRequest,
+  readLimitedJson,
+  sanitizeText
+} from "../_shared/firebase-auth.js";
+
 const KNOWLEDGE = [
   {
     id: "inpi-guia-entenda",
@@ -17,8 +24,15 @@ const KNOWLEDGE = [
     id: "inpi-guia-gru",
     source: "INPI - Guia Básico de Marca",
     url: "https://www.gov.br/inpi/pt-br/servicos/marcas/guia-basico",
-    title: "GRU antes do deposito",
-    text: "Antes de iniciar o pedido de registro de marca, deve-se pagar a GRU. O numero da guia paga e necessario para preencher e enviar o formulario do pedido no e-Marcas."
+    title: "GRU antes ou ao final do pedido",
+    text: "No peticionamento pelo e-Marcas, a GRU deve ser gerada e paga antes de iniciar o pedido. No novo formulário ia-Marcas (Portaria 106/2026), a guia é emitida ao final e deve ser paga até a data de vencimento."
+  },
+  {
+    id: "inpi-ia-marcas-2026",
+    source: "INPI - Guia Rápido ia-Marcas (Portaria 106/2026)",
+    url: "https://servico.marcas.ia.inpi.gov.br",
+    title: "ia-Marcas: classes, processo por classe e pagamento da GRU",
+    text: "No ia-Marcas (Portaria Normativa INPI/PR n. 106/2026), várias classes podem ser selecionadas no mesmo preenchimento, mas o INPI gera um número de pedido e uma GRU próprios para cada classe. Rascunhos ficam salvos por 60 dias. Sem pagamento tempestivo até o vencimento (prorrogado ao próximo dia útil se não útil), o pedido é considerado inexistente (art. 157 da LPI)."
   },
   {
     id: "inpi-guia-rpi",
@@ -78,100 +92,6 @@ const KNOWLEDGE = [
   }
 ];
 
-const jsonHeaders = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY"
-};
-const FIREBASE_CERTS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
-const FIREBASE_PROJECT_ID = "marcaflow-inpi";
-
-const RATE_LIMIT_WINDOW_MS = 60000;
-const RATE_LIMIT_MAX = 20;
-const rateLimitStore = new Map();
-
-function json(payload, status = 200) {
-  return new Response(JSON.stringify(payload), { status, headers: jsonHeaders });
-}
-
-function base64UrlToBytes(value) {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
-  const binary = atob(base64);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-}
-
-function decodeJwtPart(value) {
-  return JSON.parse(new TextDecoder().decode(base64UrlToBytes(value)));
-}
-
-async function verifyFirebaseToken(request) {
-  const auth = request.headers.get("authorization") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  if (!token) throw new Error("missing-token");
-
-  const [headerPart, payloadPart, signaturePart] = token.split(".");
-  if (!headerPart || !payloadPart || !signaturePart) throw new Error("malformed-token");
-
-  const header = decodeJwtPart(headerPart);
-  const payload = decodeJwtPart(payloadPart);
-  const now = Math.floor(Date.now() / 1000);
-  const issuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
-
-  if (payload.aud !== FIREBASE_PROJECT_ID) throw new Error("invalid-audience");
-  if (payload.iss !== issuer) throw new Error("invalid-issuer");
-  if (!payload.sub || typeof payload.sub !== "string") throw new Error("invalid-subject");
-  if (payload.exp <= now || payload.iat > now + 60) throw new Error("invalid-time");
-
-  const response = await fetch(FIREBASE_CERTS_URL, {
-    headers: { accept: "application/json" },
-    cf: { cacheTtl: 3600, cacheEverything: true }
-  });
-  if (!response.ok) throw new Error("jwks-unavailable");
-  const jwks = await response.json();
-  const jwk = (jwks.keys || []).find((key) => key.kid === header.kid);
-  if (!jwk) throw new Error("unknown-key");
-
-  const cryptoKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const verified = await crypto.subtle.verify(
-    "RSASSA-PKCS1-v1_5",
-    cryptoKey,
-    base64UrlToBytes(signaturePart),
-    new TextEncoder().encode(`${headerPart}.${payloadPart}`)
-  );
-  if (!verified) throw new Error("invalid-signature");
-  return payload;
-}
-
-function checkRateLimit(userId) {
-  const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-  const userEntries = rateLimitStore.get(userId) || [];
-  const validEntries = userEntries.filter(t => t > windowStart);
-  if (validEntries.length >= RATE_LIMIT_MAX) {
-    throw new Error("rate-limit");
-  }
-  validEntries.push(now);
-  rateLimitStore.set(userId, validEntries);
-  if (rateLimitStore.size > 1000) {
-    const entries = [...rateLimitStore.entries()].filter(([_, times]) => times.some(t => t > windowStart));
-    rateLimitStore.clear();
-    for (const [uid, times] of entries) rateLimitStore.set(uid, times);
-  }
-}
-
-function sanitizeText(value) {
-  return String(value || "")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/<\/?script\b/gi, "")
-    .replace(/javascript:/gi, "")
-    .replace(/on\w+\s*=/gi, "")
-    .replace(/data:text\/html/gi, "")
-    .replace(/[`\\"']/g, "")
-    .replace(/\u0000-\u001F\u007F-\u009F/g, "")
-    .trim();
-}
-
 function sanitizeProcessData(process) {
   if (!process || typeof process !== "object") return null;
   const safe = {};
@@ -229,22 +149,11 @@ export async function onRequestPost(context) {
   const env = context.env || {};
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 12000) return json({ error: "Payload muito grande." }, 413);
-  try {
-    const tokenPayload = await verifyFirebaseToken(request);
-    checkRateLimit(tokenPayload.sub);
-  } catch (error) {
-    if (error.message === "rate-limit") {
-      return json({ error: "Limite de requisições excedido. Aguarde 1 minuto.", fallback: true, sources: [] }, 429);
-    }
-    return json({ error: "Autenticacao obrigatoria.", fallback: true, sources: [] }, 401);
-  }
+  const auth = await authenticateRequest(request);
+  if (!auth.ok) return auth.response;
 
-  let payload;
-  try {
-    payload = await request.json();
-  } catch {
-    return json({ error: "JSON invalido." }, 400);
-  }
+  const { payload, errorResponse } = await readLimitedJson(request, 12000);
+  if (errorResponse) return errorResponse;
 
   const rawQuestion = String(payload.question || "").trim();
   if (rawQuestion.length < 4) return json({ error: "Pergunta muito curta.", fallback: true, sources: [] }, 400);
@@ -276,6 +185,7 @@ export async function onRequestPost(context) {
       authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
       "content-type": "application/json"
     },
+    signal: AbortSignal.timeout(20000),
     body: JSON.stringify({
       model,
       messages: [
@@ -296,11 +206,12 @@ export async function onRequestPost(context) {
       max_tokens: 900,
       stream: false
     })
-  });
+  }).catch(() => null);
 
+  if (!deepseekResponse) return json({ error: "O serviço de IA está temporariamente indisponível.", fallback: true, sources }, 503);
   const result = await deepseekResponse.json().catch(() => ({}));
   if (!deepseekResponse.ok) {
-    return json({ error: result.error?.message || "Falha ao chamar DeepSeek.", fallback: true, sources }, deepseekResponse.status);
+    return json({ error: "Não foi possível consultar o serviço de IA.", fallback: true, sources }, deepseekResponse.status);
   }
 
   const answer = extractText(result);

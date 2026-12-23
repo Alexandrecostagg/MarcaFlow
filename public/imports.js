@@ -1,7 +1,9 @@
-import { data, client, processById } from "./store.js?v=2026.08.29";
-import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport } from "./utils.js?v=2026.08.29";
-import { flowStageByStatus, addDays, brToIso, iso } from "./business.js?v=2026.08.29";
-import { openModal, closeModal } from "./utils.js?v=2026.08.29";
+import { data, client, processById, save, setData, ensureCollections, workspaceSession } from "./store.js?v=2026.12.01";
+import { normalizeWorkspace } from "./workspace.js?v=2026.12.01";
+import { normalizeKey, valueOf, downloadJson, sanitizeXmlText, validateJsonPayload, validateMonitorReport, isIsoDate } from "./utils.js?v=2026.12.01";
+import { flowStageByStatus, addDays, brToIso, iso, parseClasses, suggestedDiscountCategory, discountAssessment } from "./business.js?v=2026.12.01";
+import { openModal, closeModal } from "./utils.js?v=2026.12.01";
+import { appState } from "./app-state.js?v=2026.12.01";
 
 const dispatchRule = {
   check(name) {
@@ -49,55 +51,98 @@ function parseCsv(text) {
   return rows.map(values => Object.fromEntries(headers.map((header, index) => [header, values[index] || ""])));
 }
 
-function standardizeImportedProcess(record) {
+function standardizeImportedProcess(record, workspace = data) {
+  const data = workspace;
+  record = Object.fromEntries(Object.entries(record).map(([key, value]) => [normalizeKey(key), value]));
   const clientName = valueOf(record, "client", "cliente", "titular", "razao social", "nome titular");
   const brand = valueOf(record, "brand", "marca");
-  const classes = valueOf(record, "classes", "classes nice", "classe", "classlist");
+  const classes = valueOf(record, "classes", "classes nice", "classe", "classe de nice", "classlist");
   if (!brand || !clientName || !classes) throw new Error("Cada linha precisa informar marca, titular/cliente e classes.");
+  const rawNumber = valueOf(record, "number", "numero processo", "numero do processo", "numero pedido", "numero do pedido", "processo");
+  if (typeof rawNumber !== "string" && (typeof rawNumber !== "number" || !Number.isSafeInteger(rawNumber) || rawNumber < 0)) throw new Error("Número de processo inválido: informe texto ou um número inteiro não negativo.");
+  const number = String(rawNumber).replace(/\D/g, "");
+  const existing = number && data.processes.find(item => String(item.number || "").replace(/\D/g, "") === number);
   const clientDocument = valueOf(record, "clientdocument", "cpf cnpj", "documento", "cpf/cnpj");
-  let currentClient = data.clients.find(item => normalizeKey(item.name) === normalizeKey(clientName) || (clientDocument && item.document === clientDocument));
+  if (typeof clientDocument !== "string" && (typeof clientDocument !== "number" || !Number.isSafeInteger(clientDocument) || clientDocument < 0)) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const documentKey = normalizeKey(clientDocument);
+  if (String(clientDocument).trim() && !documentKey) throw new Error("Documento do titular inválido: informe CPF/CNPJ como texto.");
+  const names = data.clients.filter(item => normalizeKey(item.name) === normalizeKey(clientName));
+  let currentClient;
+  if (documentKey) {
+    const matches = data.clients.filter(item => normalizeKey(item.document) === documentKey);
+    if (matches.length > 1) throw new Error("Há clientes com o mesmo documento. Revise os cadastros antes de importar.");
+    currentClient = matches[0];
+  } else if (names.length > 1) {
+    currentClient = names.find(item => item.id === existing?.clientId);
+    if (!currentClient) throw new Error("Titular ambíguo: há clientes com o mesmo nome. Informe CPF/CNPJ para identificar o titular.");
+  } else currentClient = names[0];
   if (!currentClient) {
     currentClient = {
       id: crypto.randomUUID(), name: clientName, document: clientDocument,
       email: valueOf(record, "email"), phone: valueOf(record, "telefone", "phone"), contact: valueOf(record, "responsavel", "contato"),
       profile: valueOf(record, "perfil") || "Empresa", legalNature: valueOf(record, "natureza juridica"), businessActivity: valueOf(record, "atividade", "atividade compativel", "cnae"),
-      discountCategory: valueOf(record, "categoria desconto inpi", "categoria desconto", "enquadramento desconto") || window.suggestedDiscountCategory(valueOf(record, "perfil")),
+      discountCategory: valueOf(record, "categoria desconto inpi", "categoria desconto", "enquadramento desconto") || suggestedDiscountCategory(valueOf(record, "perfil")),
       naturalPersonNoSameSectorParticipation: valueOf(record, "pf sem participacao no ramo", "pessoa natural sem empresa no ramo"),
       coHoldersEligible: valueOf(record, "cotitulares elegiveis", "cotitulares desconto") || "Não se aplica",
       discountEvidence: valueOf(record, "comprovante desconto", "validacao desconto"), discountEligible: valueOf(record, "elegivel desconto", "desconto inpi")
     };
-    currentClient.discountEligible = window.discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
+    currentClient.discountEligible = discountAssessment(currentClient).percent ? "Sim" : currentClient.discountCategory === "nao_elegivel" ? "Não" : "";
     data.clients.push(currentClient);
   }
-  const number = valueOf(record, "number", "numero processo", "processo").replace(/\D/g, "");
-  const existing = number && data.processes.find(item => item.number.replace(/\D/g, "") === number);
+  // Atualizações parciais não apagam dados ausentes ou vazios no arquivo.
+  const optional = (field, fallback, ...aliases) => {
+    const value = valueOf(record, field, ...aliases);
+    return value !== undefined && value !== null && value !== "" && !(typeof value === "string" && !value.trim()) ? value : (existing?.[field] ?? fallback);
+  };
   const process = {
     id: existing?.id || crypto.randomUUID(), brand, clientId: currentClient.id, number,
-    classes: Array.isArray(record.classList) ? record.classList.join(", ") : classes,
-    flowStage: valueOf(record, "flowstage", "etapa") || "Exame", filingDate: valueOf(record, "filingdate", "data deposito", "data de deposito"),
-    presentation: valueOf(record, "presentation", "apresentacao") || "Nominativa", status: valueOf(record, "status") || "Em exame",
-    owner: valueOf(record, "owner", "responsavel processo") || "", nextAction: valueOf(record, "nextaction", "proxima acao") || "Conferir situação no INPI",
-    legalDeadline: valueOf(record, "legaldeadline", "prazo legal"), internalDeadline: valueOf(record, "internaldeadline", "prazo interno"),
-    lastRpi: valueOf(record, "lastrpi", "ultima rpi"), lastDispatchCode: valueOf(record, "lastdispatchcode", "codigo despacho"), lastDispatchName: valueOf(record, "lastdispatchname", "nome despacho"), lastPublicationDate: valueOf(record, "lastpublicationdate", "data publicacao"),
-    nature: valueOf(record, "nature", "natureza"), specification: valueOf(record, "specification", "especificacao", "produtos servicos"), salesChannels: valueOf(record, "saleschannels", "canais venda"), geographicScope: valueOf(record, "geographicscope", "area atuacao"), logoReference: valueOf(record, "logoreference", "logo arquivo"), priorRisk: valueOf(record, "priorrisk", "risco anterioridade") || "Não avaliado", notes: valueOf(record, "notes", "observacoes")
+    classes: Array.isArray(record.classlist) ? record.classlist.join(", ") : classes,
+    flowStage: optional("flowStage", "Exame", "etapa"),
+    filingDate: optional("filingDate", "", "data deposito", "data de deposito"),
+    presentation: optional("presentation", "Nominativa", "apresentacao"),
+    status: optional("status", "Em exame"),
+    owner: optional("owner", "", "responsavel processo"),
+    nextAction: optional("nextAction", "Conferir situação no INPI", "proxima acao"),
+    legalDeadline: optional("legalDeadline", "", "prazo legal"),
+    internalDeadline: optional("internalDeadline", "", "prazo interno"),
+    lastRpi: optional("lastRpi", "", "ultima rpi"),
+    lastDispatchCode: optional("lastDispatchCode", "", "codigo despacho"),
+    lastDispatchName: optional("lastDispatchName", "", "nome despacho"),
+    lastPublicationDate: optional("lastPublicationDate", "", "data publicacao"),
+    specificationType: optional("specificationType", "", "tipo especificacao"),
+    nature: optional("nature", "", "natureza"),
+    specification: optional("specification", "", "especificacao", "produtos servicos"),
+    salesChannels: optional("salesChannels", "", "canais venda"),
+    geographicScope: optional("geographicScope", "", "area atuacao"),
+    logoReference: optional("logoReference", "", "logo arquivo"),
+    priorRisk: optional("priorRisk", "Não avaliado", "risco anterioridade"),
+    notes: optional("notes", "", "observacoes")
   };
+  const dateFields = { filingDate: "data de depósito", lastPublicationDate: "data da última publicação", legalDeadline: "prazo legal", internalDeadline: "prazo interno" };
+  for (const [field, label] of Object.entries(dateFields)) {
+    const value = process[field];
+    if (value !== undefined && value !== null && value !== "" && !isIsoDate(value)) throw new Error(`Data inválida em ${label} do processo ${number || brand}. Use AAAA-MM-DD.`);
+  }
   if (existing) Object.assign(existing, process); else data.processes.unshift(process);
 }
 
 function importPortfolio(text, fileName) {
+  if (workspaceSession.hasUnpersistedChanges) throw new Error("Salve ou exporte as alterações em memória antes de importar outra carteira.");
   const parsed = fileName.toLowerCase().endsWith(".csv") ? parseCsv(text) : validateJsonPayload(text);
   const records = Array.isArray(parsed) ? parsed : (parsed.processes || []);
   if (!records.length) throw new Error("O arquivo não contém processos para importar.");
-  records.forEach(standardizeImportedProcess);
-  window.ensureCollections();
-  window.save();
+  const allowMultiDoc = workspaceSession.isMultiDoc;
+  const previous = normalizeWorkspace(data, { allowMultiDoc });
+  const next = normalizeWorkspace(data, { allowMultiDoc });
+  records.forEach(record => standardizeImportedProcess(record, next));
+  try { setData(next); ensureCollections(); save(); }
+  catch (error) { setData(previous); workspaceSession.rollbackMemoryDraft(previous); throw error; }
   window.view = "processes";
   window.render();
   alert(`${records.length} processo(s) importado(s). Revise os campos de prazo e a publicação oficial da RPI antes de qualquer providência.`);
 }
 
-function importMonitorReportJson(jsonText, fileName) {
-  const report = validateMonitorReport(jsonText);
+function applyValidatedMonitorReport(report, { fileName = "", source = "monitor-json", silent = false } = {}) {
   const tracked = new Map(data.processes.filter(p => p.number).map(p => [p.number.replace(/\D/g, ""), p]));
   let matches = 0;
   let found = 0;
@@ -107,16 +152,19 @@ function importMonitorReportJson(jsonText, fileName) {
     if (!process) return;
     matches += 1;
     const id = movementIdFromReport(report, movement);
-    process.status = movement.status || process.status;
-    process.flowStage = movement.flowStage || process.flowStage;
-    process.nextAction = movement.nextAction || process.nextAction;
-    process.lastRpi = `RPI ${report.rpi || movement.rpi || ""}`.trim();
-    process.lastDispatchCode = movement.dispatchCode || process.lastDispatchCode;
-    process.lastDispatchName = movement.dispatchName || process.lastDispatchName;
-    process.lastPublicationDate = movement.publicationDate || report.publicationDate || process.lastPublicationDate;
-    process.legalDeadline = movement.legalDeadline || process.legalDeadline;
-    process.internalDeadline = movement.internalDeadline || process.internalDeadline;
     if (data.movements.some(item => item.id === id)) return;
+    const incomingDate = movement.publicationDate || report.publicationDate;
+    if (!process.lastPublicationDate || incomingDate >= process.lastPublicationDate) {
+      process.status = movement.status || process.status;
+      process.flowStage = movement.flowStage || process.flowStage;
+      process.nextAction = movement.nextAction || process.nextAction;
+      process.lastRpi = `RPI ${report.rpi || movement.rpi || ""}`.trim();
+      process.lastDispatchCode = movement.dispatchCode || process.lastDispatchCode;
+      process.lastDispatchName = movement.dispatchName || process.lastDispatchName;
+      process.lastPublicationDate = movement.publicationDate || report.publicationDate || process.lastPublicationDate;
+      process.legalDeadline = movement.legalDeadline || process.legalDeadline;
+      process.internalDeadline = movement.internalDeadline || process.internalDeadline;
+    }
     data.movements.unshift({
       id,
       rpi: `RPI ${report.rpi || movement.rpi || ""}`.trim(),
@@ -127,6 +175,7 @@ function importMonitorReportJson(jsonText, fileName) {
       brand: process.brand,
       dispatchCode: movement.dispatchCode || "Sem código",
       dispatchName: movement.dispatchName || "Despacho sem nome",
+      complementaryText: movement.complementaryText || "",
       tone: severityTone(movement.severity)
     });
     found += 1;
@@ -136,16 +185,93 @@ function importMonitorReportJson(jsonText, fileName) {
     rpi: `RPI ${report.rpi || ""}`.trim(),
     date: report.publicationDate || iso(),
     importedAt: iso(),
-    fileName,
+    fileName: fileName || `RPI-${report.rpi}`,
     totalProcesses: report.totalProcesses || 0,
     matches,
     movements: found,
-    source: "monitor-json"
+    sourceSha256: report.sourceSha256 || "",
+    source,
+    collisions: Array.isArray(report.collisions) ? report.collisions.slice(0, 50) : [],
+    aiAnalysis: report.aiAnalysis && typeof report.aiAnalysis === "object" ? report.aiAnalysis : null
   });
-  window.save();
-  window.view = "rpi";
-  window.render();
-  alert(`${found} novo(s) despacho(s) importado(s) do relatório para ${matches} processo(s) da carteira.`);
+  Object.assign(appState.rpiFilters, { rpi: "", search: "" });
+  appState.listPages.movements = 1;
+  save();
+  if (!silent) {
+    window.view = "rpi";
+    window.render();
+    alert(`${found} novo(s) despacho(s) importado(s) do relatório para ${matches} processo(s) da carteira.`);
+  }
+  return { matches, found };
+}
+
+function importMonitorReportJson(jsonText, fileName) {
+  const report = validateMonitorReport(jsonText);
+  return applyValidatedMonitorReport(report, { fileName, source: "monitor-json", silent: false });
+}
+
+function applyRemoteRpiAnalysis(rawReport, options = {}) {
+  const report = validateMonitorReport(JSON.stringify(rawReport));
+  return applyValidatedMonitorReport(report, {
+    fileName: `servico-inpi-RPI-${report.rpi}.json`,
+    source: "own-inpi-service",
+    silent: Boolean(options.silent)
+  });
+}
+
+async function syncWithOwnRpiService({ syncFirst = false, automatic = false, onRender = () => {} } = {}) {
+  const token = await window.marcaFlowCloud?.getIdToken?.();
+  if (!token) {
+    appState.inpiServiceStatus = { configured: false, ok: false };
+    return null;
+  }
+  const statusRes = await fetch("/api/inpi-monitor", {
+    headers: { authorization: `Bearer ${token}` }
+  }).catch(() => null);
+  if (!statusRes || !statusRes.ok) return null;
+  const status = await statusRes.json().catch(() => null);
+  appState.inpiServiceStatus = status;
+  if (!status?.configured || (!status.ok && !syncFirst)) {
+    onRender();
+    return status;
+  }
+
+  const normalizedLastRpi = `RPI ${status.lastRpi || ""}`.trim();
+  const alreadyHasLatest = Boolean(status.lastRpi) && data.imports.some(imp => imp.rpi === normalizedLastRpi || imp.rpi === String(status.lastRpi));
+  if (automatic && (alreadyHasLatest || !data.processes.length || ["unsaved", "conflict", "error"].includes(workspaceSession.status))) {
+    return status;
+  }
+
+  appState.remoteRpiSyncing = true;
+  if (!automatic) onRender();
+  try {
+    const analyzeRes = await fetch("/api/inpi-monitor", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        syncFirst,
+        processes: data.processes.map(p => ({
+          id: p.id,
+          number: p.number || "",
+          brand: p.brand || "",
+          classes: p.classes || "",
+          status: p.status || "",
+          flowStage: p.flowStage || "",
+          nextAction: p.nextAction || "",
+          owner: p.owner || ""
+        }))
+      })
+    }).catch(() => null);
+    if (!analyzeRes) throw new Error("Serviço próprio INPI indisponível.");
+    const report = await analyzeRes.json().catch(() => ({}));
+    if (!analyzeRes.ok || report.fallback) throw new Error(report.error || "Não foi possível analisar a última RPI.");
+    appState.inpiServiceStatus = { ...appState.inpiServiceStatus, configured: true, ok: true, lastRpi: report.rpi, lastPublicationDate: report.publicationDate };
+    applyRemoteRpiAnalysis(report, { silent: true });
+    onRender();
+    return report;
+  } finally {
+    appState.remoteRpiSyncing = false;
+  }
 }
 
 function importRpiXml(xmlText, fileName) {
@@ -167,9 +293,11 @@ function importRpiXml(xmlText, fileName) {
     node.querySelectorAll(":scope > despachos > despacho").forEach(dispatch => {
       const dispatchName = dispatch.getAttribute("nome") || "Despacho sem nome";
       const dispatchCode = dispatch.getAttribute("codigo") || "Sem código";
+      const complementaryText = (dispatch.querySelector("texto-complementar")?.textContent || "").replace(/\s+/g, " ").trim();
       const movementId = `${rpiNumber}:${number}:${dispatchCode}`;
       if (data.movements.some(item => item.id === movementId)) return;
       const rule = dispatchRule.apply(dispatchName);
+      if (!process.lastPublicationDate || publicationDate >= process.lastPublicationDate) {
       process.status = rule.status || process.status;
       process.flowStage = rule.stage || process.flowStage;
       process.nextAction = rule.action;
@@ -179,12 +307,15 @@ function importRpiXml(xmlText, fileName) {
       process.lastPublicationDate = publicationDate;
       if (rule.legalDays) process.legalDeadline = addDays(publicationDate, rule.legalDays);
       if (rule.internalDays) process.internalDeadline = addDays(publicationDate, rule.internalDays);
-      data.movements.unshift({ id: movementId, rpi: `RPI ${rpiNumber}`, publicationDate, importedAt: iso(), processId: process.id, processNumber: number, brand: process.brand, dispatchCode, dispatchName, tone: rule.tone });
+      }
+      data.movements.unshift({ id: movementId, rpi: `RPI ${rpiNumber}`, publicationDate, importedAt: iso(), processId: process.id, processNumber: number, brand: process.brand, dispatchCode, dispatchName, complementaryText, tone: rule.tone });
       found += 1;
     });
   });
   data.imports.unshift({ id: crypto.randomUUID(), rpi: `RPI ${rpiNumber}`, date: publicationDate, importedAt: iso(), fileName, totalProcesses: xml.querySelectorAll("processo").length, matches, movements: found });
-  window.save();
+  Object.assign(appState.rpiFilters, { rpi: "", search: "" });
+  appState.listPages.movements = 1;
+  save();
   window.view = "rpi";
   window.render();
   alert(`${found} despacho(s) importado(s) para ${matches} processo(s) da carteira. Confira os resultados no PDF oficial.`);
@@ -197,7 +328,7 @@ function exportTrackedPortfolio() {
     client: client(item.clientId).name,
     clientDocument: client(item.clientId).document || "",
     classes: item.classes,
-    classList: window.parseClasses(item.classes),
+    classList: parseClasses(item.classes),
     presentation: item.presentation,
     flowStage: item.flowStage,
     status: item.status,
@@ -212,6 +343,7 @@ function exportTrackedPortfolio() {
     lastPublicationDate: item.lastPublicationDate,
     nature: item.nature,
     specification: item.specification,
+    specificationType: item.specificationType || "",
     salesChannels: item.salesChannels,
     geographicScope: item.geographicScope,
     logoReference: item.logoReference,
@@ -221,4 +353,4 @@ function exportTrackedPortfolio() {
   downloadJson({ exportedAt: new Date().toISOString(), source: "MarcaFlow", processes }, "carteira-monitorada.json");
 }
 
-export { dispatchRule, severityTone, movementIdFromReport, parseCsv, standardizeImportedProcess, importPortfolio, importMonitorReportJson, importRpiXml, exportTrackedPortfolio };
+export { dispatchRule, severityTone, movementIdFromReport, parseCsv, standardizeImportedProcess, importPortfolio, importMonitorReportJson, applyRemoteRpiAnalysis, syncWithOwnRpiService, importRpiXml, exportTrackedPortfolio };

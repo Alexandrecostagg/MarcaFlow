@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import { encryptBackup, digest } from './backup-crypto.js';
+const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value, all[index + 1]]], []));
+if (!args['--input'] || !args['--public-key'] || !args['--out']) throw new Error('Uso: npm run backup -- --input exportado.json --public-key publica.pem --out copia-unica.mfbak');
+const encrypted = encryptBackup(fs.readFileSync(args['--input'], 'utf8'), fs.readFileSync(args['--public-key']));
+fs.writeFileSync(args['--out'], encrypted, { flag: 'wx', mode: 0o600 });
+const actual = fs.readFileSync(args['--out']);
+if (digest(actual) !== digest(encrypted)) throw new Error('Falha na verificação da cópia gravada.');
+fs.writeFileSync(args['--out'] + '.receipt.json', JSON.stringify({ version: 1, timestamp: new Date().toISOString(), bytes: actual.length, sha256: digest(actual) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+const receipt = JSON.parse(fs.readFileSync(args['--out'] + '.receipt.json'));
+if (receipt.sha256 !== digest(actual)) throw new Error('Falha ao verificar recibo.');
+console.log('Cópia criptografada gravada e conferida. Ensaie a restauração antes de configurar o agendamento.');

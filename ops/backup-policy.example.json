@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "projectId": "marcaflow-inpi",
+  "bucket": "marcaflow-backups",
+  "timezone": "America/Belem",
+  "publicKey": "/absolute/path/recovery-public.pem",
+  "outputDirectory": "/absolute/path/Backups/MarcaFlow",
+  "minCopies": 7,
+  "retentionDays": 30
+}

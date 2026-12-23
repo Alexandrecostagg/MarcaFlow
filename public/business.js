@@ -1,5 +1,6 @@
-import { iso, data } from "./store.js?v=2026.08.29";
-import { flowStageByStatus } from "./utils.js?v=2026.08.29";
+import { iso, data, client } from "./store.js?v=2026.12.01";
+import { flowStageByStatus, isIsoDate } from "./utils.js?v=2026.12.01";
+import { selectProcesses } from "./portfolio-list.js?v=2026.12.01";
 
 const today = new Date();
 
@@ -72,7 +73,7 @@ function daysUntil(value) {
 function statusTone(status) {
   if (["Registrado", "Deferido"].includes(status)) return "green";
   if (["Protocolado", "Publicado na RPI", "Em exame"].includes(status)) return "blue";
-  if (["Com exigência", "Preparação"].includes(status)) return "amber";
+  if (["Com exigência", "Preparação", "Pagamento pendente"].includes(status)) return "amber";
   if (["Com oposição", "Indeferido"].includes(status)) return "red";
   return "gray";
 }
@@ -177,10 +178,7 @@ function parseClasses(value) {
 }
 
 function filterProcesses(items = data.processes) {
-  const query = window.query || "";
-  const term = query.trim().toLowerCase();
-  if (!term) return items;
-  return items.filter((item) => [item.brand, item.number, item.status, item.flowStage, item.classes, item.lastRpi, item.lastDispatchCode, client(item.clientId).name].join(" ").toLowerCase().includes(term));
+  return selectProcesses({ processes: items, clients: data.clients }, { query: window.query || "" });
 }
 
 function addDays(value, amount) {
@@ -190,10 +188,14 @@ function addDays(value, amount) {
 }
 
 function brToIso(value) {
-  if (!value) return iso();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  const [day, month, year] = value.split("/");
-  return `${year}-${month}-${day}`;
+  if (!value) throw new Error("Data de publicação ausente; prazos não serão calculados.");
+  let normalized = value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [day, month, year] = value.split("/");
+    normalized = `${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`;
+  }
+  if (!isIsoDate(normalized)) throw new Error("Data de publicação inválida.");
+  return normalized;
 }
 
 export {

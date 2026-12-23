@@ -3,8 +3,8 @@
  * Similaridade fonética, visual e conceitual entre marcas
  */
 
-import { data, client } from "./store.js?v=2026.08.29";
-import { escapeHtml } from "./utils.js?v=2026.08.29";
+import { data, client } from "./store.js?v=2026.12.01";
+import { escapeHtml } from "./utils.js?v=2026.12.01";
 
 /**
  * Algoritmo de similaridade fonética (Portugês)
@@ -142,7 +142,7 @@ function calculateAnteriorityRisk(target, candidate, targetClasses, candidateCla
     visualScore: Math.round(visualScore * 100) / 100,
     conceptualScore: Math.round(conceptualScore * 100) / 100,
     totalRisk: Math.round(totalRisk * 100) / 100,
-    analysis: generateAnteriorityAnalysis(target, candidate, totalRisk, risk)
+    analysis: generateAnteriorityAnalysis({ ...target, classes: targetClasses }, { ...candidate, classes: candidateClasses }, totalRisk, risk)
   };
 }
 
@@ -207,7 +207,7 @@ function analyzeAllAgainstTarget(targetBrand, targetClasses, processId = null) {
     ? data.processes.filter(p => p.id === processId)
     : data.processes.filter(p => p.number); // Apenas processos numerados
   
-  if (!processes.length) return { risk: "Baixo", candidates: [], message: "Nenhum processo na carteira para comparação." };
+  if (!processes.length) return { risk: "Não avaliado", candidates: [], totalChecked: 0, message: "Nenhum processo na carteira para comparação. Consulte a base oficial para avaliar disponibilidade." };
   
   const candidates = processes.map(process => {
     const classes = process.classes ? process.classes.split(",").map(c => c.trim()).filter(Boolean) : [];
@@ -230,14 +230,19 @@ function analyzeAllAgainstTarget(targetBrand, targetClasses, processId = null) {
   const maxRisk = candidates.reduce((max, c) => c.totalRisk > max ? c.totalRisk : max, 0);
   const overallRisk = maxRisk >= 0.7 ? "Alto" : maxRisk >= 0.4 ? "Médio" : "Baixo";
   
-  return { risk: overallRisk, candidates, totalChecked: candidates.length };
+  return {
+    risk: overallRisk,
+    candidates,
+    totalChecked: candidates.length,
+    message: "Triagem heurística baseada apenas nos processos da carteira atual. Confirme a disponibilidade na base oficial do INPI antes do depósito."
+  };
 }
 
 /**
  * Renderiza relatório de análise de anterioridade
  */
 function renderAnteriorityReport(analysis) {
-  const tone = { Alto: "red", Médio: "amber", Baixo: "green" };
+  const tone = { Alto: "red", Médio: "amber", Baixo: "green", "Não avaliado": "gray" };
   
   return `
     <div class="proposal-summary">
@@ -267,9 +272,7 @@ function renderAnteriorityReport(analysis) {
         </div>
       ` : ''}
       
-      <div class="notice quiet" style="margin-top: 15px;">
-        ${escapeHtml(analysis.message)}
-      </div>
+      ${analysis.message ? `<div class="notice quiet" style="margin-top: 15px;">${escapeHtml(analysis.message)}</div>` : ''}
     </div>
   `;
 }

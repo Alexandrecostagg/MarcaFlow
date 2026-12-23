@@ -1,0 +1,23 @@
+services:
+  inpi-index:
+    build:
+      context: ../..
+      dockerfile: services/inpi-index/Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PORT: "8080"
+      INPI_DB_PATH: "/data/inpi-index.db"
+      INPI_DOWNLOAD_DIR: "/data/rpis"
+      INPI_SERVICE_TOKEN: "${INPI_SERVICE_TOKEN:-dev-local-token}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-v4-flash}"
+      AI_API_BASE: "${AI_API_BASE:-https://api.deepseek.com/chat/completions}"
+      ENABLE_RPI_WATCHER: "true"
+      RPI_WATCH_INTERVAL_SECONDS: "1800"
+    volumes:
+      - inpi_index_data:/data
+    restart: unless-stopped
+
+volumes:
+  inpi_index_data:

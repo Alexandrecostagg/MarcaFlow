@@ -16,9 +16,9 @@ global.localStorage = {
 };
 
 (async () => {
-  const store = await import('../public/store.js');
-  const business = await import('../public/business.js');
-  const utils = await import('../public/utils.js');
+  const store = await import('../public/store.js?v=2026.12.01');
+  const business = await import('../public/business.js?v=2026.12.01');
+  const utils = await import('../public/utils.js?v=2026.12.01');
 
   // Testes
   let passed = 0;
@@ -170,9 +170,10 @@ global.localStorage = {
     if (!threw) throw new Error('Payload grande não rejeitado');
   });
 
-  test('sanitizeAgentInput remove script', () => {
-    const result = utils.sanitizeAgentInput('oi <script>alert(1)</script> mundo');
+  test('sanitizeAgentInput remove script e preserva letras n e r', () => {
+    const result = utils.sanitizeAgentInput('oi <script>alert(1)</script> renovar\nmarca\u0000');
     if (result.includes('<script>') || result.includes('</script>')) throw new Error('Input não sanitizado');
+    if (result !== 'oi  renovar marca') throw new Error(`Sanitização alterou texto válido: "${result}"`);
   });
 
   // ===== RESULTADO FINAL =====

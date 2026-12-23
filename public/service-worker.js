@@ -1,8 +1,14 @@
-const CACHE_NAME = "marcaflow-v6";
-const V = "2026.08.29";
+const CACHE_NAME = "marcaflow-v29";
+const V = "2026.12.01";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
+  `./workspace.js?v=${V}`,
+  `./idb-storage.js?v=${V}`,
+  `./portfolio-list.js?v=${V}`,
+  `./firebase-workspace.js?v=${V}`,
+  `./firebase-runtime.js?v=${V}`,
+  `./portal.js?v=${V}`,
   "./styles.css",
   "./manifest.json",
   "./assets/icon-192.svg",
@@ -24,11 +30,16 @@ const STATIC_ASSETS = [
   `./reports.js?v=${V}`,
   `./imports.js?v=${V}`,
   `./a11y.js?v=${V}`,
-  `./analytics.js?v=${V}`,
   `./backup.js?v=${V}`,
   `./firebase-config.js?v=${V}`,
   `./firebase-service.js?v=${V}`,
   `./knowledge-base.js?v=${V}`,
+  `./app-state.js?v=${V}`,
+  `./main-views.js?v=${V}`,
+  `./workspace-dialogs.js?v=${V}`,
+  `./diagnosis-actions.js?v=${V}`,
+  `./cloud-ui.js?v=${V}`,
+  `./legacy-globals.js?v=${V}`,
   `./main.js?v=${V}`
 ];
 
@@ -67,7 +78,7 @@ self.addEventListener("fetch", (event) => {
   // Intercepta apenas requisições da mesma origem (CDNs como gstatic/
   // firebase e a API do agente seguem direto, sem passar pelo cache).
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/") || url.pathname.endsWith("/build-info.json")) return;
 
   event.respondWith(
     fetch(event.request).then((networkResponse) => {
@@ -90,21 +101,5 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Background sync for offline actions
-self.addEventListener("sync", (event) => {
-  if (event.tag === "sync-workspace") {
-    event.waitUntil(syncWorkspace());
-  }
-});
-
-async function syncWorkspace() {
-  // Attempt to sync with Firebase when back online
-  try {
-    if (window.marcaFlowCloud && window.data) {
-      await window.marcaFlowCloud.saveWorkspace(window.data);
-      console.log("PWA: Sync concluído");
-    }
-  } catch (error) {
-    console.error("PWA: Erro no sync:", error);
-  }
-}
+// A fila pertence à sessão da página, que possui autenticação e cache por conta.
+// Service workers não têm acesso a window/localStorage: não simulamos esse envio.

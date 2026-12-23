@@ -1,3 +1,4 @@
+const PASSKEYS_ENABLED = false; // Ativação depende de homologação e configuração explícitas.
 import { firebasePasskeyClient, mountPasskeys } from './security/firebase-client.mjs';
 import { EmailAuthProvider as ProvedorSenha, GoogleAuthProvider as ProvedorGoogle, reauthenticateWithCredential, reauthenticateWithPopup, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js';
 
@@ -30,30 +31,44 @@ function mostrarChaves(usuario) {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
 import {
   getAuth,
+  connectAuthEmulator,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 import {
+  collection,
   doc,
-  getDoc,
+  getDocFromServer,
+  getDocsFromServer,
   getFirestore,
+  connectFirestoreEmulator,
+  onSnapshot,
+  runTransaction,
   serverTimestamp,
-  setDoc
+  setDoc,
+  deleteDoc,
+  Timestamp,
+  writeBatch
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js?v=2026.08.29";
+import { selectFirebaseRuntime } from "./firebase-runtime.js?v=2026.12.01";
+import { createFirebaseWorkspaceTransport } from "./firebase-workspace.js?v=2026.12.01";
+import { createPortalToken, portalId } from "./portal.js?v=2026.12.01";
 
-const app = initializeApp(firebaseConfig);
+const runtime = selectFirebaseRuntime(new URL(location.href));
+const app = initializeApp(runtime.config);
 const auth = getAuth(app);
 const db = getFirestore(app);
-
-// SaaS multi-tenant: cada usuário autenticado tem um workspace isolado.
-function workspaceRefFor(uid) {
-  return doc(db, "users", uid, "workspaces", "principal");
+if (runtime.emulator) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099");
+  connectFirestoreEmulator(db, "127.0.0.1", 8088);
 }
 
-const LAST_SYNC_KEY = "marcaflow-last-sync";
-const RATE_LIMIT_MS = 30000;
+const transport = createFirebaseWorkspaceTransport({
+  auth,
+  db,
+  sdk: { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot, runTransaction, serverTimestamp, writeBatch }
+});
 
 async function login(email, password) {
   if (!email || !password) {
@@ -87,98 +102,37 @@ async function logout() {
   return signOut(auth);
 }
 
-async function loadWorkspace() {
-  if (!auth.currentUser) return null;
-  const snapshot = await getDoc(workspaceRefFor(auth.currentUser.uid));
-  return snapshot.exists() ? snapshot.data().payload : null;
-}
-
-async function saveWorkspace(payload) {
-  if (!auth.currentUser) return;
-
-  const lastSync = Number(localStorage.getItem(LAST_SYNC_KEY) || "0");
-  const now = Date.now();
-  if (now - lastSync < RATE_LIMIT_MS) {
-    console.warn("Save ignorado: rate limit de 30s ativo.");
-    return;
-  }
-  localStorage.setItem(LAST_SYNC_KEY, String(now));
-
-  const safePayload = sanitizePayload(payload);
-
-  try {
-    await setDoc(workspaceRefFor(auth.currentUser.uid), {
-      payload: safePayload,
-      ownedBy: auth.currentUser.uid,
-      updatedAt: serverTimestamp(),
-      updatedBy: auth.currentUser.email
-    }, { merge: true });
-
-    await recordAuditLog({
-      action: "workspace.save",
-      userId: auth.currentUser.uid,
-      userEmail: auth.currentUser.email,
-      timestamp: serverTimestamp(),
-      processCount: safePayload.processes?.length || 0,
-      clientCount: safePayload.clients?.length || 0
-    });
-  } catch (error) {
-    console.error("Erro ao salvar workspace:", error);
-    throw error;
-  }
-}
-
-async function recordAuditLog(entry) {
-  if (!auth.currentUser) return;
-  const logRef = doc(db, "audit_logs", `${auth.currentUser.uid}-${Date.now()}`);
-  try {
-    await setDoc(logRef, entry, { merge: true });
-  } catch (error) {
-    console.warn("Falha ao registrar log de auditoria:", error);
-  }
-}
-
-function sanitizePayload(payload) {
-  if (!payload || typeof payload !== "object") return {};
-  const sanitized = {};
-  for (const [key, value] of Object.entries(payload)) {
-    if (typeof value === "string") {
-      sanitized[key] = sanitizeString(value);
-    } else if (Array.isArray(value)) {
-      sanitized[key] = value.map(item =>
-        typeof item === "object" && item !== null ? sanitizePayload(item) : item
-      );
-    } else {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
-}
-
-function sanitizeString(value) {
-  return String(value || "")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/javascript:/gi, "")
-    .replace(/on\w+\s*=/gi, "")
-    .replace(/data:text\/html/gi, "")
-    .replace(/\u0000-\u001F\u007F/g, "");
-}
-
 async function getIdToken() {
   return auth.currentUser ? auth.currentUser.getIdToken() : "";
 }
 
 window.marcaFlowCloud = {
+  emulator: runtime.emulator,
   auth,
   login,
   logout,
-  loadWorkspace,
-  saveWorkspace,
-  getIdToken
+  loadWorkspace: transport.load,
+  saveWorkspace: transport.save,
+  watchWorkspace: transport.watch,
+  migrateWorkspaceToV2: transport.migrateToV2,
+  getIdToken,
+  async createClientPortal(payload) {
+    const user = auth.currentUser;
+    if (!user) throw new Error("Entre na conta para compartilhar um acompanhamento.");
+    const token = createPortalToken();
+    const id = await portalId(token);
+    await setDoc(doc(db, "client_portals", id), { ownedBy: user.uid, payload, createdAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000) });
+    return { id, token };
+  },
+  async revokeClientPortal(id) {
+    if (!auth.currentUser) throw new Error("Entre na conta para revogar o link.");
+    await deleteDoc(doc(db, "client_portals", id));
+  }
 };
 
 onAuthStateChanged(auth, user => {
-  mostrarChaves(user);
+  if (PASSKEYS_ENABLED && !runtime.emulator) mostrarChaves(user);
+  window.marcaFlowCloud.currentUser = user;
   window.dispatchEvent(new CustomEvent("marcaflow:auth", { detail: { user } }));
 });
 

@@ -1,238 +1,96 @@
-# 🏢 MarcaFlow — Gestão de Marcas INPI
+# MarcaFlow — Gestão de marcas INPI
 
-**Ferramenta completa para gestão de processos de marcas no Instituto Nacional da Propriedade Industrial (INPI)**
+Aplicação para organizar clientes, processos de marcas, prazos, movimentações da RPI e lançamentos financeiros.
 
-[![Deploy](https://img.shields.io/badge/deploy-Cloudflare%20Pages-green)](https://marcaflow.pages.dev)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-orange)](https://github.com/Alexandrecostagg/MarcaFlow/releases)
+## Infraestrutura
 
----
+- **Site e API:** Cloudflare Pages, projeto `marcaflow`, [versão pública](https://marcaflow.pages.dev).
+- **Login e banco:** Firebase Authentication e Cloud Firestore, projeto `marcaflow-inpi`.
+- **Monitor RPI:** serviço Python local, índice SQLite FTS5 e vigília a cada 30 minutos. A instalação macOS usa um snapshot no `Library/Application Support/MarcaFlow`, fora de `Documents`.
+- **Render:** não há serviço ou configuração do Render identificado neste repositório. Não é necessário migrar o banco para trabalhar neste plano.
 
-## 📋 Sumário
+## O que está implementado
 
-- [Funcionalidades](#-funcionalidades)
-- [Demo](#-demo)
-- [Instalação](#-instalação)
-- [Uso](#-uso)
-- [Arquitetura](#-arquitetura)
-- [Segurança](#-segurança)
-- [Contribuição](#-contribuição)
-- [Licença](#-licença)
+| Recurso | Comportamento |
+|---|---|
+| Clientes, processos e documentos | Cadastro, edição e exclusão. Clientes, processos e documentos paginados em 25 itens, busca, filtros combinados, referências/links externos validados e histórico de RPI/financeiro no detalhe do processo. Não há upload binário de anexos. |
+| Persistência | Cache por conta, fila durável por aba, reconexão mesmo sem novas edições, atualizações adiadas durante formulários, revisão transacional e detecção de conflito. “Sincronizado” exige confirmação do servidor e gravação recuperável local. |
+| Financeiro | Honorários, faturas com múltiplos itens, GRUs (pendentes com vencimento opcional e alertas, ou pagas mediante ação explícita e data), despesas e filtros por tipo/status/busca, preservando lançamentos antigos sem reclassificação. |
+| RPI e Agenda | Importação de XML/relatório JSON (extraindo `<texto-complementar>`), histórico de edições importadas, movimentações paginadas em 25 itens com filtros, identificação de despachos e deduplicação. Suporte ao serviço próprio [services/inpi-index](services/inpi-index/README.md) (`/api/inpi-monitor`) com vigília da RPI, detecção de colidências e resumo pela IA. Visão Geral, Agenda e Alertas reúnem prazos internos, legais e GRUs pendentes com configuração de canais/antecedência/escopo. |
+| Petições template | 6 modelos completos (`Manifestação à Oposição`, `Recurso contra Indeferimento`, `Resposta a Exigência`, `Desistência de Oposição`, `Cessão de Direitos` e `Contrato de Licenciamento`) com pré-preenchimento opcional por processo da carteira. |
+| Busca e anterioridade | Comparação heurística com a carteira da conta e consulta autenticada ao índice próprio SQLite FTS5 (`/api/inpi-search` quando `INPI_INDEX_URL` estiver configurada). A pesquisa complementar no `pePI` oficial é registrada em Disponibilidade. |
+| Taxas/GRU | Seletor direto de processo e serviço (registro/renovação), estimativa pela tabela vigente, link para o e-INPI/ia-Marcas e atalho para lançar GRU pendente no Financeiro. A emissão e o pagamento ocorrem nos portais oficiais do INPI; o HTML exportado é um resumo. |
+| Portal do cliente e relatórios | Cópia dos campos operacionais selecionados, link aleatório de 256 bits, validade de 24 horas e revogação pelo detalhe do processo ou card do cliente. Relatório HTML por processo e resumo consolidado por cliente. Sem CPF/CNPJ, contatos, notas ou financeiro no link público. |
+| IA | Função autenticada `/api/agent`, com fontes locais e fallback quando o provedor não está configurado. |
+| Recuperação | Backup completo, sete cópias locais válidas por conta, exportação e ferramentas de criptografia/restauração com recibo SHA-256. |
 
----
+A sincronização automática com e-Marcas **não está conectada**. O sistema não emite guias de pagamento nem protocolos oficiais. A comparação de nomes não representa probabilidade de deferimento ou parecer jurídico.
 
-## ✨ Funcionalidades
+## Desenvolvimento
 
-### 🤖 Automação Core
-- ✅ **Busca Prévia Automatizada** — Pesquisa na base do INPI com análise de similaridade
-- ✅ **Alertas Proativos** — Notificações push, Google Calendar, exportação de prazos
-- ✅ **GRU Automatizada** — Cálculo de taxas, código de atividade, pré-preenchimento
+Requer Node.js **22.22.2+**, npm, Python 3.9+ e Java 21 para o emulador.
 
-### 🧠 Inteligência
-- ✅ **Análise de Anterioridade** — Similaridade fonética, visual e conceitual
-- ✅ **Petições Template** — 6 tipos (manifestação, recurso, exigência, cessão)
-- ✅ **Agent INPI** — Assistente com RAG + DeepSeek
-
-### 🌐 Ecossistema
-- ✅ **Dashboard do Cliente** — Portal público com token de acesso
-- ✅ **Integração e-Marcas** — Sincronização full/incremental
-- ✅ **Faturamento** — Controle de honorários, faturas, GRUs
-- ✅ **Relatórios** — Geração HTML/PDF customizáveis
-
-### 🔒 Segurança
-- ✅ CSP Headers, X-Frame-Options, X-Content-Type-Options
-- ✅ XML sanitization (XXE/XXS protection)
-- ✅ Rate limiting (20 req/min)
-- ✅ Audit logging no Firebase
-- ✅ Firestore rules escopadas por usuário
-
-### 📱 PWA
-- ✅ Installable (add to home screen)
-- ✅ Offline support
-- ✅ Background sync
-- ✅ Service worker com cache strategy
-
----
-
-## 🎮 Demo
-
-**Acesse a versão online:** https://marcaflow.pages.dev
-
-**Funcionalidades ativas:**
-- Visão geral da carteira
-- Busca prévia automatizada
-- Alertas de prazos
-- Geração de GRU
-- Análise de anterioridade
-- Petições template
-- Dashboard do cliente
-- Integração e-Marcas
-- Faturamento
-- Relatórios
-
----
-
-## 🚀 Instalação
-
-### Pré-requisitos
-- Node.js 18+
-- npm ou yarn
-- Git
-
-### Clonar o repositório
-```bash
-git clone https://github.com/Alexandrecostagg/MarcaFlow.git
-cd marcaflow
+```sh
+npm ci
+npm run dev
+npm run test:toolchain
+npm run check
+npm run test:rules
+npm run test:auth
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-### Instalar dependências
-```bash
-npm install
-```
+O servidor local fica em `http://127.0.0.1:3000`. Os testes do Firestore usam exclusivamente o projeto fictício `demo-marcaflow`, na porta 8088, sem gravar dados de produção. A interface em modo local não exige conta.
 
-### Configurar Firebase (opcional)
-1. Crie um projeto no [Firebase Console](https://console.firebase.google.com)
-2. Adicione app web e copie a configuração
-3. Atualize `public/firebase-config.js`
+Para conferir o login com dados sintéticos, execute `npm run dev:emulators` e, em outro terminal, `npm run dev:homologation`. Abra `http://127.0.0.1:3400/?emulator=1`. Somente essa seleção explícita em loopback troca a configuração para o projeto fictício; não há fallback para produção. O Auth local usa a porta 9099. `npm run test:auth` valida duas sessões, duas contas, sincronização, isolamento, expiração/revogação do portal e saída.
 
-### Configurar Cloudflare (opcional)
-```bash
-npm install -g wrangler
-wrangler login
-```
+`npm run build` valida sintaxe, ligação dos módulos e arquivos referenciados, e gera `public/build-info.json` com commit e hash do código. Não é uma mensagem de sucesso fictícia.
 
----
+## Dados existentes e sincronização
 
-## 📖 Uso
+O cache anterior (`marcaflow-v1`) e o financeiro antigo são preservados. O aviso **Exportar dados anteriores** permite baixar a carteira e restaurá-la explicitamente na conta correta. O sistema não atribui dados antigos ou do modo local à próxima pessoa que entrar.
 
-### Modo Local (sem Firebase)
-```bash
-# Abrir diretamente no navegador
-open public/index.html
+Edições são salvas primeiro no cache da conta e enviadas em sequência. Falhas de rede mantêm a fila no dispositivo. Se a gravação local falhar, **Não salvo** informa que a tentativa está apenas na memória da página: exporte antes de fechar, recarregar ou sair. Após liberar o armazenamento, **Tentar salvar novamente** recupera a gravação, inclusive sem login. Em conflito, a edição local permanece preservada; o botão **Carregar versão da nuvem** baixa uma cópia antes de substituir o estado local. Exporte os dados antes de limpar o navegador ou trocar de dispositivo com gravações pendentes.
 
-# Ou usar servidor local
-npx serve public
-```
+A recuperação após desconexão restabelece a escuta remota. Respostas antigas não substituem revisões mais novas, e atualizações recebidas durante uma edição são aplicadas após o fechamento do formulário quando não houver conflito. Trocar de conta limpa essa fila remota. Falhas de permissão ou de armazenamento interrompem a repetição automática até nova tentativa explícita.
 
-### Modo Cloud (com Firebase)
-```bash
-# Login Firebase
-firebase login
+Contas antigas no formato `v1` continuam ocupando um único documento Firestore com limite preventivo de 900 KB por workspace. Carteiras maiores podem ser migradas explicitamente para o formato `v2` (manifesto em `principal` + subcoleções por entidade + cache local expandido em IndexedDB), mantendo o teto de 900 KB por documento individual, download prévio automático de backup e escrita incremental por *diff*.
 
-# Deploy Firestore rules
-firebase deploy --only firestore:rules
+As listas de Clientes e Processos exibem 25 itens por página. A busca consulta toda a carteira; em Processos, preserva os filtros de status, etapa e classe e retorna à primeira página dos resultados. O seletor de página permite acesso direto ao final da lista. Paginar a interface não altera o documento nem reduz leituras do Firestore. `npm run benchmark:portfolio` reproduz o ensaio sintético descrito em [GUIDE.md](GUIDE.md).
 
-# Deploy Cloudflare
-wrangler pages deploy public/
-```
+## Publicação
 
-### Testes
-```bash
-# Abrir suite de testes
-open public/tests.html
-```
+A CI executa lint, testes, build, testes Python, regras no emulador, auditoria de dependências e verificação de segredos/CSP. A `main` exige PR e quatro checks do GitHub Actions: qualidade em Node 22/24, regras Firestore e segurança. A proteção também vale para administradores, bloqueia force push/exclusão e exige a branch atualizada. A publicação é uma ação explícita via `workflow_dispatch`, na `main`, com o ambiente `production`.
 
----
+Pushes em `main`, `develop` e `codex/**`, além de PRs para `main`/`develop`, disparam a qualidade. Use `gh workflow run ci-cd.yml --ref <branch> -f deploy=false` se uma integração não gerar eventos. Confira os quatro checks no SHA atual antes de mesclar; o monitor de produção também reprova se eles estiverem ausentes, pendentes ou falhando.
 
-## 🏗️ Arquitetura
+Credenciais necessárias no GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` e `FIREBASE_SERVICE_ACCOUNT`. Valores ausentes interrompem a publicação. Nunca coloque a conta de serviço no código, no frontend ou no Git.
 
-### Estrutura de Módulos
-```
-public/
-├── data.js          # Camada de dados (load/save/seed)
-├── business.js      # Lógica de negócio (descontos, classes, risco)
-├── views.js         # Renderização de componentes UI
-├── agent.js         # Agente INPI, RAG local, respostas
-├── search.js        # Busca automatizada INPI
-├── alerts.js        # Alertas proativos (push, calendar)
-├── gru.js           # Geração GRU (cálculo, pré-preenchimento)
-├── antteriority.js  # Análise de anterioridade
-├── petitions.js     # Petições template
-├── client-dashboard.js      # Dashboard cliente
-├── emarcas.js       # Integração e-Marcas
-├── financial.js     # Faturamento + honorários
-├── reports.js       # Relatórios HTML/PDF
-├── utils.js         # Utilitários + sanitização
-├── main.js          # Coordenação e event binding
-└── service-worker.js # PWA support
-```
+Alternativamente, `npm run deploy:local` usa as sessões já autenticadas de Firebase CLI e Wrangler no computador do operador, exige checkout limpo na `main` e executa as mesmas verificações, incluindo autenticação no emulador. Essa opção é bloqueada na CI. Não exige criar credenciais permanentes para esta publicação.
 
-### Fluxo de Dados
-```
-User Input → main.js → [data | business | views] → Render
-                                    ↓
-                            Firebase Cloud (optional)
-                                    ↓
-                            Audit Logs
-```
+O deploy aplica as regras, publica os assets/funções e confere a versão em `/build-info.json` e a liveness em `/api/health`. Esse endpoint não comprova acesso ao banco nem disponibilidade do provedor de IA. A validação autenticada de homologação continua necessária antes de liberar usuários reais.
 
----
+O PR de passkeys é uma evolução separada: está desabilitado e requer RP ID/origens, credencial do Worker e testes de recuperação. Não faz parte do fluxo de login desta branch.
 
-## 🔐 Segurança
+Consulte [GUIDE.md](GUIDE.md) para recuperação, homologação e pendências operacionais, e [CONTRIBUTING.md](CONTRIBUTING.md) para os checks.
 
-### Headers de Segurança
-- `Content-Security-Policy` — Previene XSS
-- `X-Frame-Options: DENY` — Previene clickjacking
-- `X-Content-Type-Options: nosniff` — Previene MIME sniffing
+## Continuidade operacional
 
-### Sanitização
-- XML: Bloqueia `<!ENTITY>`, `<!DOCTYPE>`, `<script>`, `javascript:`
-- JSON: Validação de tamanho (5MB), max 5000 registros
-- Agent: Anti-prompt injection, remoção de aspas/backticks
+O workflow `MarcaFlow production monitor` agenda verificações a cada 30 minutos, sujeitas aos atrasos do GitHub Actions. Confere os endpoints públicos e, com o token temporário do próprio workflow, os quatro checks de qualidade do commit atual. `npm run monitor:production` executa somente a conferência HTTP, sem credenciais. Não mede readiness do banco nem o sucesso do backup.
 
-### Rate Limiting
-- Cloudflare Function: 20 req/min por UID Firebase
-- Firebase: Audit logging de todas as operações
+No macOS, execute `zsh instalar_agendamento_macos.sh` para instalar o índice/RPI com reinício automático e um monitor HTTP local complementar a cada 30 minutos. A instalação copia o índice existente pela API consistente do SQLite e preserva os dados já instalados em reinstalações. A API escuta somente em `http://127.0.0.1:8080`; confira `scheduler.lastSuccessAt` e `lastError` em `/health`. Relatórios e estado ficam em `~/Library/Application Support/MarcaFlow/rpi/relatorios`; logs, em `~/Library/Logs/MarcaFlow`. Reinstale após atualizar o código. O Mac precisa estar ligado, com a sessão iniciada e conectado; isso não hospeda o backend para o site público. Consulte [o procedimento RPI](services/inpi-index/README.md).
 
----
+A transferência privada ao R2 está preparada em `npm run backup:upload -- --input copia.mfbak`: o padrão é simulação; `--execute` exige o destino dedicado autorizado. Faz download completo e verifica SHA-256 antes de publicar o recibo. A política de backup diário vem desativada em `ops/backup-policy.example.json`; chave privada fica fora do gerador. Retenção está em simulação, sem exclusão automática. Consulte o GUIDE para ativação, dependência do Mac, custos e limites do monitoramento.
 
-## 🤝 Contribuição
+Em 01/12/2026, o responsável escolheu **manter apenas a cópia manual local**. Nenhum bucket do MarcaFlow ou envio remoto de backup foi criado, e o backup diário permanece desativado.
 
-### Reportar Bugs
-```bash
-github.com/Alexandrecostagg/MarcaFlow/issues
-```
+## Fontes oficiais
 
-### Pull Requests
-1. Fork o repositório
-2. Crie branch (`git checkout -b feature/nova-feature`)
-3. Commit (`git commit -m 'feat: adiciona nova feature'`)
-4. Push (`git push origin feature/nova-feature`)
-5. Abra Pull Request
+- [Tabela de retribuições de marcas consultada em 01/12/2026](https://www.gov.br/inpi/pt-br/servicos/marcas/NovaTabeladeRetribuiesINPI_MARCAS_Final_20_dez_25.pdf).
+- [Orientações oficiais para GRU e etapas do pedido](https://www.gov.br/inpi/pt-br/plataforma-integrada-de-atendimento/logica-dos-servicos).
+- [Portal da RPI](https://revistas.inpi.gov.br/rpi/), [ia-Marcas](https://servico.marcas.ia.inpi.gov.br) (Portaria Normativa INPI/PR nº 106/2026) e [Manual de Marcas](https://manualdemarcas.inpi.gov.br/projects/manual/wiki/Manual_de_Marcas).
+- [Transações do Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions) e [testes de regras](https://firebase.google.com/docs/rules/unit-tests).
 
-### Diretrizes
-- Commits atômicos e descritivos
-- Seguir padrões do projeto (ES6+, módulos)
-- Adicionar testes para novas funcionalidades
-- Atualizar documentação
+Confira sempre as fontes vigentes antes de cumprir prazos, emitir taxas ou tomar uma decisão processual.
 
----
-
-## 📄 Licença
-
-MIT License — veja [LICENSE](LICENSE) para detalhes.
-
----
-
-## 🙏 Agradecimentos
-
-- **INPI** — Por fornecer a base de dados de marcas
-- **Cloudflare** — Por hosting e edge functions
-- **Firebase** — Por backend as a service
-- **DeepSeek** — Por IA para agente INPI
-
----
-
-## 📞 Contato
-
-- **Website:** https://marcaflow.pages.dev
-- **Email:** contato@marcaflow.com
-- **LinkedIn:** /in/marcaflow
-
----
-
-<div align="center">
-
-**Feito com ❤️ para profissionais de Propriedade Industrial**
-
-</div>
+Licença MIT — [LICENSE](LICENSE).

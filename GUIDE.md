@@ -1,263 +1,135 @@
-# 🎓 Guia de Uso do MarcaFlow
+# Operação, homologação e recuperação
 
-## Visão Geral
+## Fluxo diário
 
-O MarcaFlow é uma ferramenta completa para gestão de marcas no INPI. Este guia cobre os principais fluxos de uso.
+1. Entre na conta correta, ou trabalhe conscientemente em **Modo local**.
+2. Cadastre o cliente e o processo; informe classes, situação e próxima ação.
+3. Para importação, use o CSV descrito em `importacoes/INSTRUCOES-COLETA-CARTEIRA.md`. Um arquivo inválido não aplica uma carteira parcialmente importada.
+4. Importe XML oficial em **Monitor RPI**, ou o JSON do monitor Python. Reimportar um despacho não o duplica; publicações antigas não regridem o status mais recente. O histórico de movimentações é paginado em 25 itens com filtro por edição e busca.
+5. Confirme a publicação no PDF oficial. Prazos sugeridos por código/nome de despacho exigem revisão humana.
+6. Use **Financeiro** para honorários, faturas multi-item, GRUs pendentes/pagas e despesas (com filtros por tipo, status e busca); **Alertas** e **Agenda** exibem prazos internos, legais e vencimentos de GRUs pendentes; e **Exportar dados** baixa uma cópia completa. Em **Documentos**, referências `http(s)://` ficam clicáveis, sem upload binário de anexos.
+7. Em **Clientes**, gere ou revogue links de acompanhamento por 24h (`Portal 24h`) e exporte o resumo HTML dos processos do titular; em **Petições**, utilize os 6 modelos com pré-preenchimento opcional a partir de qualquer processo da carteira.
 
----
+## Indicador de sincronização
 
-## 🚀 Primeiros Passos
+- **Modo local:** dados pertencem ao modo local deste navegador.
+- **Carregando conta:** aguarde antes de editar.
+- **Alterações pendentes / Salvando:** existe uma cópia local; a confirmação remota ainda não terminou.
+- **Sincronizado:** o servidor confirmou a revisão, ou a carteira remota foi carregada.
+- **Sem sincronização:** verifique acesso/conexão e use **Tentar sincronizar**. A fila permanece no dispositivo.
+- **Conflito de versões:** exporte as alterações locais, carregue a versão da nuvem e reintroduza conscientemente o que faltar. Não há sobrescrita automática do trabalho de outro dispositivo.
+- **Não salvo:** o navegador recusou a gravação. A tentativa e os campos permanecem na memória desta página. Exporte os dados antes de fechar, recarregar ou sair; essa tentativa ainda não é uma cópia recuperável no disco. Libere espaço e use **Tentar salvar novamente**, também disponível no modo local. Em um diálogo, feche o formulário para acessar o botão; o rascunho continua em memória. Novas tentativas no mesmo formulário reutilizam o registro. Importação de carteira e restauração revertem integralmente quando falham.
 
-### 1. Acessar o Sistema
-```
-URL: https://marcaflow.pages.dev
-```
+O cache e as cópias automáticas são separados por UID. Cada aba mantém sua própria fila pendente; alterações de outra aba não sobrescrevem esses rascunhos. Rascunhos de abas encerradas podem ser exportados pelo aviso de recuperação da conta. Sair encerra a assinatura remota, limpa os formulários e retira da memória a carteira autenticada; o cache da conta permanece para recuperação posterior. Isso não protege dados locais contra alguém que tenha acesso ao perfil/disco do navegador. Use perfis de sistema separados em dispositivos compartilhados.
 
-### 2. Visão Geral (Home)
-Ao abrir, você verá:
-- **Carreira de Marcas** — Todas as marcas cadastradas
-- **Prazos Críticos** — Alertas de prazos vencendo
-- **GRUs Pendentes** — Pagamentos a realizar
-- **Estatísticas** — Status geral da carteira
+Se a primeira leitura falhar por conexão, a sessão tenta recuperá-la mesmo sem novas edições e restabelece a escuta das alterações. As tentativas usam espera crescente de 3 até 30 segundos enquanto a página permanece aberta; o navegador pode adiar temporizadores em segundo plano. Erros de permissão/autenticação, conflito ou armazenamento local interrompem a repetição automática. Resolva a causa e use **Tentar sincronizar**.
 
----
+Uma atualização recebida durante formulário aberto ou salvamento fica guardada para aplicação posterior. Ao terminar a edição, a versão mais recente é aplicada quando for seguro; havendo rascunho local concorrente, ele é preservado e o sistema informa conflito. Respostas antigas não reduzem uma revisão já confirmada. Trocar de conta descarta a atualização adiada e invalida callbacks da sessão anterior. Se o servidor confirmar uma gravação mas o cache falhar, o estado só volta a **Sincronizado** após uma tentativa que também confirme a cópia recuperável local.
 
-## 📋 Gerenciando Marcas
+A rotina restabelece assinaturas encerradas por erro transitório, conforme o [ciclo de vida das escutas do Firestore](https://firebase.google.com/docs/firestore/query-data/listen#handle_listen_errors). Falha de permissão requer intervenção e não cria um ciclo de requisições negadas.
 
-### Adicionar Nova Marca
-1. Clique em **"Adicionar Marca"** (botão laranja)
-2. Preencha:
-   - **Nome da marca**
-   - **Classes de Nice** (selecione 1+ classes)
-   - **Titular** (PF ou PJ)
-   - **Data de depósito**
-   - **Número do processo** (se já existente)
-3. Clique em **"Salvar"**
+Para reproduzir uma falha sem preencher fisicamente o disco, execute `PORT=3700 npm run dev:homologation -- --storage-qa` e abra `http://127.0.0.1:3700/?emulator=1`. O painel permite bloquear/liberar gravações do workspace e apresenta os alertas dentro da página. Use somente dados sintéticos no modo local. O servidor exige emuladores e redireciona HTML para essa configuração fictícia; o diagnóstico fica fora de `public/` e não é publicado.
 
-### Editar Marca
-1. Clique no **lápis** na linha da marca
-2. Edite os campos desejados
-3. Clique em **"Salvar"**
+Validação de reconexão em 01/12/2026: quatro falhas foram reproduzidas antes da correção. Doze regressões adicionais cobrem ordem de revisões, retomada sem edição, formulários, gravação em andamento, troca de conta, permissão e falha do cache. No teste autenticado com SDK, desativar a rede provocou a falha inicial; reativá-la recuperou a leitura/escuta e uma revisão adiada foi aplicada após encerrar a edição, sem novo evento. No navegador com conta sintética, uma segunda sessão atualizou o cliente enquanto o formulário estava aberto: o rascunho permaneceu e, após cancelar, a versão remota apareceu automaticamente, sem recarregar e sem erros de console. Os testes encerram clientes e emuladores descartáveis; não alteram documentos de produção.
 
-### Excluir Marca
-1. Clique no **lixeira** na linha da marca
-2. Confirme a exclusão
+Os dados antigos não tinham identificação confiável de proprietário. O botão **Exportar dados anteriores** baixa a versão anterior e o financeiro antigo, sem removê-los. Restaure esse arquivo somente na conta escolhida pelo responsável.
 
----
+## Compartilhamento
 
-## 🔍 Busca Prévia Automatizada
+No detalhe do processo ou diretamente no card do cliente em **Clientes**, **Portal 24h** / **Compartilhar acompanhamento por 24h** cria uma cópia dos processos do cliente. O link é uma credencial de leitura: envie-o apenas ao destinatário pretendido. Ele não contém CPF/CNPJ, contatos, notas privadas, documentos ou financeiro. Alterações posteriores exigem um novo link. **Revogar** encerra os links registrados; todos também expiram no servidor.
 
-### Como Usar
-1. Na **Barra de Busca Global** (topo), digite o nome da marca
-2. Pressione **Enter** ou clique no **lupa**
-3. Aguarde a análise (3-5 segundos)
+## Backup e recuperação
 
-### Resultados
-- **Similaridades fonéticas** — Marcas com sons parecidos
-- **Similaridades visuais** — Marcas com grafias parecidas
-- **Similaridades conceituais** — Marcas com significados similares
-- **Risco estimado** — % de chance de conflito
+**Decisão do responsável em 01/12/2026:** manter somente a cópia manual local. Não criar o bucket R2, não enviar os backups à nuvem e não ativar o backup diário. As ferramentas e os exemplos abaixo permanecem disponíveis para eventual mudança de escopo; a política vem desativada. A cópia e a chave continuam no mesmo Mac, em diretórios separados.
 
-### Exemplo
-```
-Busca: "Natura"
-Classes: 3, 5, 44
+As sete cópias locais válidas são convenientes para recuperação rápida; ficam no mesmo dispositivo. Em 01/12/2026 foi autorizada e criada uma cópia manual completa do Firestore e das regras, criptografada em `Documents/Backups/MarcaFlow`, com chave privada separada em `Documents/Chaves_Recuperacao/MarcaFlow`. O recibo foi lido de volta e a recuperação foi comprovada no emulador: dois documentos conferidos, uma carteira aberta pelo adaptador da aplicação e regras anteriores incluídas. O ensaio levou 855 ms após o início do script; não mede o tempo de recuperação de toda a operação. Essa cópia local não protege contra perda do computador. Cópia fora do dispositivo e rotina recorrente foram adiadas por decisão do responsável.
 
-Resultados:
-- NATURA (classe 3) — Risco: 85%
-- NATTURA (classe 3) — Risco: 70%
-- NATTAR (classe 5) — Risco: 60%
+Em 23/12/2026, a cópia manual foi renovada sem substituir a anterior. O recibo confirmou dois documentos e regras incluídas; o ensaio no emulador validou ambos os documentos e abriu uma carteira pelo adaptador da aplicação em 6025 ms após o início do verificador. A política continua manual e local, com o mesmo limite de proteção contra perda do computador.
+
+As ferramentas abaixo recebem o JSON exportado pela aplicação. Elas não exportam automaticamente toda a base Firestore de uma organização, os usuários do Firebase Auth nem arquivos externos. O script de criptografia usa somente a chave pública. A chave privada deve ficar fora do projeto, do gerador e do destino das cópias, com uma cópia independente para recuperação.
+
+```sh
+# Gerar as chaves em local seguro, fora do repositório; guardar a privada independentemente.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out privada.pem
+openssl pkey -in privada.pem -pubout -out publica.pem
+
+# O nome de saída deve ser único. O arquivo nunca é sobrescrito.
+npm run backup -- --input exportado.json --public-key publica.pem --out copia-2026-12-01.mfbak
+
+# Ensaio isolado: verificar recibo, autenticação criptográfica e formato.
+node scripts/restore-backup.js --input copia-2026-12-01.mfbak --private-key privada.pem --out restaurado.json
 ```
 
----
+A cópia usa AES-256-GCM, chave envolvida com RSA-OAEP-SHA256 e recibo SHA-256 lido de volta após a gravação. Em transferência para outro destino, confira novamente o arquivo e o recibo baixados. O agendamento externo não está ativado.
 
-## ⚠️ Alertas de Prazos
+Para a base completa, `node scripts/backup-firestore.js --public-key publica.pem --out nome-unico.mfbak` usa a sessão Firebase CLI existente e lê todas as coleções/subcoleções com paginação em um único `readTime`, incluindo documentos sem pai materializado. Guarda as regras anteriores na mesma cifra, sem arquivo intermediário em claro. Limites preventivos: 50.000 documentos e 50 MB de conteúdo descomprimido; excedê-los interrompe a cópia. Não inclui usuários do Firebase Auth nem anexos externos.
 
-### Tipos de Alertas
-| Tipo | Descrição | Urgência |
-|------|-----------|----------|
-| **Vigência** | Renovação de marca | Alta |
-| **Petição** | Resposta a exigência | Alta |
-| **GRU** | Pagamento de taxa | Média |
-| **RPI** | Publicação em revista | Baixa |
+O ensaio completo exige o emulador em `127.0.0.1:8088`: `firebase emulators:exec --only firestore --project demo-marcaflow "node scripts/verify-firestore-recovery.js --backup copia.mfbak --private-key privada.pem"`. O script confere recibo, autenticação criptográfica, restaura os campos, compara cada documento e abre carteiras `v1` e `v2` pelo adaptador da aplicação com as regras atuais. Só aceita o emulador local e apaga os dados descartáveis ao terminar. Nunca restaura produção.
 
-### Configurando Alertas
-1. Acesse **"Alertas Proativos"** no menu
-2. Selecione a marca
-3. Ative os canais:
-   - [x] Notificações push
-   - [x] Google Calendar
-   - [x] Exportação de prazos
-4. Configure dias de antecedência
+Para o ensaio da aplicação: abra um perfil descartável em modo local, restaure `restaurado.json` e confira clientes, processos, documentos referenciados, movimentações e financeiro. Bloqueie compartilhamento, login de produção e integrações reais durante esse ensaio. Remova os temporários em claro e encerre o ambiente descartável ao concluir. Registre tamanho, duração, cobertura e perdas aceitáveis; os testes sintéticos não estabelecem RPO/RTO de produção.
 
----
+### Cópia privada no R2 e agendamento local
 
-## 💰 Geração de GRU
+O destino preparado é o bucket dedicado `marcaflow-backups`, na mesma conta Cloudflare do site, sem domínio público, r2.dev ou binding na aplicação. Em 01/12/2026 o R2 já estava habilitado na conta, mas esse bucket não existia. A criação e o envio dependem da autorização para o destino; nenhum bucket de outro projeto é reutilizado.
 
-### Fluxo Completo
-1. Acesse **"Geração de GRU"**
-2. Selecione a marca
-3. Selecione o tipo de serviço:
-   - **Registro de marca**
-   - **Renovação**
-   - **Petição**
-   - **Cessão**
-4. Preencha:
-   - **Código de atividade**
-   - **Dados do titular**
-5. Clique em **"Gerar GRU"**
-6. **Baixe o PDF** ou **copie o código de barras**
+`npm run backup:upload -- --input copia.mfbak` apenas confere a cifra/recibo e apresenta a simulação. A opção `--execute` envia o arquivo criptografado com nome único, baixa a cópia inteira, compara tamanho/SHA-256, publica o recibo somente após essa conferência e lê o recibo de volta. JSON em claro, cópia de outro projeto e cifra inconsistente são recusados. A chave privada nunca é parâmetro dessa rotina. Após o sucesso, um arquivo local `.uploaded.json` registra a transferência, sem dados de clientes.
 
-### Cálculo Automático
-O sistema calcula automaticamente:
-- Valor da taxa (R$)
-- Código de atividade (01-12)
-- Desconto para pagamento via PIX (1%)
+`ops/backup-policy.example.json` e `ops/br.com.marcaflow.backup.plist.example` preparam uma execução diária às 03h15. A política vem desativada. Após autorização de destino, frequência e custo, copie a configuração para fora do Git, ajuste os caminhos e instale o LaunchAgent com o Node existente. O `launchd` usa o fuso do Mac: confira que corresponde a Belém. O Mac precisa estar disponível e conectado; tarefas durante suspensão podem ser executadas ao despertar. As sessões Firebase CLI/Wrangler devem continuar válidas. Uma trava impede execuções simultâneas; após interrupção abrupta, confira o processo antes de remover a trava.
 
----
+O gerador `scripts/run-scheduled-backup.js --config /caminho/backup-policy.json` só usa a chave pública, exporta Firestore/regras e transfere ao R2 com download e hash conferidos. A política preserva pelo menos sete cópias válidas e 30 dias. A limpeza está **somente em simulação**: nenhuma cópia é apagada automaticamente; o histórico pode crescer além de 30 dias. Não há uma trava de faturamento no script. A [franquia e cobrança do R2](https://developers.cloudflare.com/r2/pricing/) são compartilhadas na conta; não prometa custo zero por causa do tamanho deste projeto.
 
-## 🧠 Análise de Anterioridade
+`node scripts/backup-status.js --directory /caminho/Backups/MarcaFlow` detecta recibo ausente, arquivo corrompido e cópia com mais de 30 horas, sem precisar de conexão Firestore ou chave privada. O campo `remoteReceiptRecorded` significa que há registro local de uma transferência verificada; não comprova presença atual do objeto no R2. Esse verificador não é um monitor externo e não envia alertas. A simulação de retenção preserva sete cópias válidas mesmo após uma interrupção longa; não é inventário completo do bucket e não autoriza exclusões remotas.
 
-### Como Funciona
-1. Acesse **"Análise de Anterioridade"**
-2. Digite o nome da marca e classes
-3. O sistema analisa:
-   - **Similaridade fonética** (sons)
-   - **Similaridade visual** (grafia)
-   - **Similaridade conceitual** (significado)
-4. Gera relatório com:
-   - Marcas semelhantes
-   - Nível de risco
-   - Recomendação
+### Monitor independente do site
 
-### Exemplo de Relatório
-```
-Marca: "TechFlow"
-Classes: 9, 42
+O workflow `MarcaFlow production monitor` no GitHub Actions executa nos minutos 17 e 47 de cada hora, além de permitir execução manual. Não depende do Mac, do Cloudflare para executar o verificador, de credenciais Firebase nem da chave privada. Confere a página, `/api/health`, formato do build e rejeição HTTP 401 do agente sem login, com timeout de dez segundos por requisição. Falha de HTTP, timeout, erro de formato ou quebra da barreira de autenticação reprova a execução. Só registra estados/tempos, sem corpo das respostas.
 
-Risco Total: 78% (ALTO)
+O histórico de falhas fica no Actions. Não há envio personalizado de e-mail/WhatsApp; notificações dependem das preferências do titular no GitHub e a entrega não foi comprovada. O workflow verifica liveness e endpoints públicos, sem afirmar readiness do Firestore/IA ou situação do backup. O [agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) pode atrasar ou ser desativado após 60 dias sem atividade em repositórios públicos; não é uma garantia de disponibilidade contínua. Não usa artifacts nem dependências npm, e [execuções em repositórios públicos não têm minutos faturáveis](https://docs.github.com/en/actions/how-tos/monitor-workflows/view-job-execution-time).
 
-Marcas conflitantes:
-- TECHFLOW (classe 9) — Similaridade: 95%
-- TECH FLOW (classe 42) — Similaridade: 80%
-- TECHFLOWER (classe 9) — Similaridade: 65%
+Na manutenção de 23/12/2026, uma execução manual da CI na `main` confirmou os quatro checks: [run 51402954973](https://github.com/Alexandrecostagg/MarcaFlow/actions/runs/51402954973). A CI também passa a disparar em pushes `codex/**`. O monitor externo verifica, separadamente, que os quatro checks do SHA atual foram concluídos com sucesso pelo GitHub Actions; um probe HTTP aprovado não encobre CI ausente. O token temporário do workflow recebe somente leitura de checks, sem acesso ao Firebase ou credenciais permanentes.
 
-Recomendação: Alterar nome antes de depositar
-```
+O instalador macOS também prepara um monitor HTTP local complementar, com resultado persistido, além da API/vigília RPI fora de `Documents`. Confira [instalação, diagnóstico e remoção](services/inpi-index/README.md). A cópia operacional do índice cobre as edições importadas, não todo o histórico do INPI.
 
----
+## Homologação e retorno
 
-## 📄 Petições Template
+A CI usa os emuladores Auth/Firestore `demo-marcaflow`. Para homologação autenticada no navegador, execute `npm run dev:emulators` e `npm run dev:homologation`, e abra `http://127.0.0.1:3400/?emulator=1`. Sem a flag explícita o frontend mantém a configuração Firebase existente. Não use credenciais reais no emulador. O modo isolado é bloqueado fora de loopback.
 
-### Tipos de Petições
-| Tipo | Quando usar |
-|------|-------------|
-| **Manifestação** | Responder exigência |
-| **Recurso** | Recorrer decisão negativa |
-| **Exigência** | Responder pedido de emenda |
-| **Cessão** | Transferir marca |
-| **Licença** | Autorizar uso |
-| **Alteração** | Mudar dados |
+Antes de publicar: conferir a cópia criptografada e seu ensaio isolado, validar contas e sessões independentes, revisar o diff e executar a publicação controlada. Em 01/12/2026 passaram os testes com SDK Auth/Firestore real contra os emuladores: duas sessões, duas contas, escuta remota, isolamento, portal e saída. No navegador, com conta sintética, foram confirmados login, cliente/processo, financeiro persistente após reload e limpeza ao sair, sem erros de console. Isso não mede disponibilidade remota ou recuperação de identidade Firebase Auth. O deploy falha se a autenticação estiver indisponível ou se a versão live não corresponder ao build.
 
-### Como Usar
-1. Acesse **"Petições Template"**
-2. Selecione o tipo
-3. Preencha os dados da marca
-4. Clique em **"Gerar Petição"**
-5. **Baixe o PDF** para assinatura
+Retorno: preservar os caches e filas pendentes; selecionar o commit anterior e suas regras; avaliar compatibilidade dos dados antes de reverter. Nunca restaurar um JSON sobre produção como tentativa de conserto sem identificar proprietário e alterações posteriores. A migração do cache é não destrutiva; a chave antiga não foi removida.
 
----
+## Estado das frentes operacionais
 
-## 🌐 Dashboard do Cliente
+| Frente | Evidência e pendência |
+|---|---|
+| Banco e recuperação | Firestore Standard em `southamerica-east1`, free tier; PITR desativado e retenção de versões de 1h conferidos via API. Cópia completa local criptografada e ensaio real comprovados em 01/12/2026. Cópia fora do computador e rotina recorrente pendentes. |
+| Arquivos e chaves | A aplicação registra metadados; anexos originais externos e chaves administrativas exigem inventário do responsável. Chaves de ensaio não são chaves de produção. |
+| Homologação | Auth/Firestore locais com projeto fictício, SDK com duas contas/sessões e navegador autenticado validados. Não foi criado projeto remoto adicional. |
+| Monitoramento | Monitor HTTP independente ativo no Actions com quatro probes e timeout; primeira execução externa aprovada em 01/12/2026. Verificador local de recibos sem chave privada e retenção em simulação. Notificação entregue não foi comprovada. O monitor HTTP não acompanha backups. |
+| Publicação | Primeira publicação controlada em 01/12/2026 (`1eabd8d`, PR #2), seguida de melhorias validadas. A versão live é conferida por commit/hash em `/build-info.json`; regras comparadas com o checkout. Main protegida com quatro checks obrigatórios. Publicação local explícita disponível; CI não tem segredos de deploy configurados. Deployment anterior registrado para retorno. |
+| Continuidade | Fila sobrevive a falhas e recarregamentos; cache é por conta. Dispositivo, autenticação, região/plano e conexão continuam dependências da operação. |
+| Acessos e incidentes | Regras por proprietário, logs anexados à transação, links revogáveis e expiração. Recuperação/MFA administrativo e responsável por incidentes ainda precisam ser confirmados. |
 
-### Acesso
-1. No menu, clique em **"Dashboard Cliente"**
-2. Insira o **token de acesso** (fornecido pelo advogado)
-3. O cliente vê:
-   - Status do processo
-   - Prazos próximos
-   - Documentos disponíveis
-   - Histórico de atos
+## Cobertura da modernização
 
-### Configuração
-1. No menu principal, selecione a marca
-2. Clique em **"Compartilhar"**
-3. Gere o token
-4. Envie ao cliente via email/WhatsApp
+- Componentes/responsividade: listas de Clientes/Processos com 25 itens por página, seletor direto de página e controles com foco preservado. Teclado e largura de 390 px conferidos no navegador, sem transbordamento horizontal na lista de clientes. Novas abas/accordions/container queries não são necessários para esses fluxos.
+- Modais/ajuda: mantidos os dialogs nativos; formulários são limpos na troca de conta. Não foram introduzidos popovers ou dependências de posicionamento.
+- Desempenho: paginação reduz o DOM das listas; contagens de processos por cliente e busca de titulares usam índices temporários reconstruídos por renderização, sem cache compartilhado entre contas. Há comparação sintética abaixo. Não há medição comparável de INP/LCP/CLS em produção, portanto não há promessa de melhoria de Core Web Vitals.
+- Segurança/autenticação: isolamento, conflitos, validação de tokens/payloads, portal e CSP de scripts testados no escopo local/emulador. Passkeys permanecem opcionais no PR #1, sem ativação nesta entrega.
 
----
+### Ensaio das listas em 01/12/2026
 
-## 📊 Relatórios
+`npm run benchmark:portfolio` usa 500 clientes e 1.000 processos sintéticos, com 313.016 bytes no arquivo de exportação. SHA-256 da fixture: `c6fd996de0549efdc52c535250bda18e2d833922bf161152b1aa9b40a3c7afc2`. Foram cinco amostras após aquecimento em cada tela, na mesma máquina, com Node 22.23.4/JSDOM 31.0.1. Mede JavaScript e construção do DOM síncrona, sem layout/pintura, rede ou controle da carga de CPU do sistema. É ensaio de laboratório, não medição de INP/LCP/CLS ou p95 dos usuários.
 
-### Tipos de Relatórios
-| Relatório | Conteúdo |
-|-----------|----------|
-| **Visão Geral** | Resumo da carteira |
-| **Prazos** | Todos os prazos futuros |
-| **Faturamento** | Honorários e GRUs |
-| **Marcas** | Status de todas as marcas |
-| **Anterioridade** | Análises de risco |
+| Lista | Mediana anterior | Mediana final | Itens no DOM antes/depois | Elementos no conteúdo antes/depois |
+|---|---:|---:|---:|---:|
+| Clientes | 79,04 ms | 15,03 ms | 500 / 25 | 6.507 / 361 |
+| Processos | 179,67 ms | 18,24 ms | 1.000 / 25 | 13.040 / 413 |
 
-### Como Gerar
-1. Acesse **"Relatórios"**
-2. Selecione o tipo
-3. Configure período (opcional)
-4. Clique em **"Gerar"**
-5. **Baixe HTML ou PDF**
+No navegador, a mesma fixture permitiu navegar pelo teclado e acessar diretamente a página 40 dos processos e a página 20 dos clientes. Status/etapa/classe continuaram selecionados ao buscar; a linha correta foi exibida. Em 390 px, controles de clientes couberam na largura e mantiveram foco após trocar de página. Não houve erros de console. Os testes de regressão cobrem alcance de todos os registros sem duplicação, resultado vazio, exclusão na última página, filtros preservados após atualização, contagem completa por cliente e visibilidade dos novos cadastros. A paginação não altera o formato do workspace nem o limite de 900 KB.
 
----
+## Próximas decisões
 
-## 💡 Dicas e Boas Práticas
+A cadeia de ferramentas Firebase usa o parser oficial `tar@8.0.5` por uma ponte local de extração, descrita em `tools/tar-compat/README.md`. Ela mantém o stream Node exigido pelo node-gyp enquanto delega as validações ao parser corrigido. `npm ci` usa a configuração versionada `install-links=true`; não substitua o override por tar 7. Em 23/12/2026, o Hono transitivo foi atualizado de 4.13.23 para 4.13.28 e a instalação limpa registrou zero vulnerabilidades. Atualizações exigem repetir os testes de compatibilidade e os emuladores.
 
-### Organização
-- ✅ Use **classes de Nice** corretamente
-- ✅ Mantenha **documentação atualizada**
-- ✅ Configure **alertas de prazos**
-- ✅ Faça **backup periódico**
-
-### Busca Prévia
-- ✅ Sempre faça busca prévia antes de depositar
-- ✅ Analise **similaridades fonéticas e visuais**
-- ✅ Considere **classes correlatas**
-
-### GRU
-- ✅ Pague em até **15 dias** (vencimento)
-- ✅ Guarde **comprovante de pagamento**
-- ✅ Atualize **número do protocolo** após pagamento
-
-### Alertas
-- ✅ Configure alertas com **30 dias de antecedência**
-- ✅ Use **Google Calendar** para sincronização
-- ✅ Ative **notificações push**
-
----
-
-## ❓ Troubleshooting
-
-### Problema: Busca não retorna resultados
-**Solução:** Verifique conexão com internet. A busca é simulada localmente.
-
-### Problema: GRU não é gerada
-**Solução:** Verifique se todos os campos obrigatórios estão preenchidos.
-
-### Problema: Alertas não aparecem
-**Solução:** Ative notificações push nas configurações do navegador.
-
-### Problema: Dashboard cliente não abre
-**Solução:** Verifique se o token de acesso está correto.
-
----
-
-## 📞 Suporte
-
-- **Email:** suporte@marcaflow.com
-- **WhatsApp:** +55 (11) 99999-9999
-- **Horário:** Seg-Sex, 9h-18h
-
----
-
-<div align="center">
-
-**MarcaFlow — Simplificando a gestão de marcas**
-
-</div>
+O responsável escolheu manter backup manual local em 01/12/2026; destino externo e recorrência foram adiados. Permanecem a definição de responsável/canal de incidentes e metas de RPO/RTO. O suporte a carteiras acima de 900 KB foi entregue com o formato `v2` (subcoleções por entidade + manifesto + cache IndexedDB) e conversão explícita após download de backup. A integração automática com o INPI depende de uma interface oficial confirmada; o fluxo atual é RPI, `ia-Marcas`/e-Marcas manual e consulta assistida.

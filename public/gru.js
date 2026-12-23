@@ -3,16 +3,15 @@
  * Cálculo de taxas, código de atividade e pré-preenchimento
  */
 
-import { data, client } from "./store.js?v=2026.08.29";
-import { OFFICIAL_FEES, discountAssessment, suggestedDiscountCategory } from "./business.js?v=2026.08.29";
-import { escapeHtml, downloadJson } from "./utils.js?v=2026.08.29";
+import { data, client } from "./store.js?v=2026.12.01";
+import { OFFICIAL_FEES, discountAssessment, suggestedDiscountCategory, formatMoney } from "./business.js?v=2026.12.01";
+import { escapeHtml, downloadJson } from "./utils.js?v=2026.12.01";
 
+const IA_MARCAS_URL = "https://servico.marcas.ia.inpi.gov.br";
 const GRU_CODE_MAPPING = {
-  "pedido_registro": "0原0001",
-  "renovacao": "0原0002",
-  "peticao_tramitação": "0原0003",
-  "segunda_via": "0原0004",
-  "certidao": "0原0005"
+  preApproved: "389",
+  free: "394",
+  renovacao: "374"
 };
 
 const DISCOUNT_CODE_MAPPING = {
@@ -39,8 +38,8 @@ function calculateGRUForRegistration(process) {
   }
 
   // Determina se é pré-aprovada ou livre
-  const isFreeText = !process.specification || process.specification.trim() === "";
-  const specificationType = isFreeText ? "free" : "preApproved";
+  const specificationType = process.specificationType;
+  if (!["free", "preApproved"].includes(specificationType)) return { error: "Edite o processo e confirme o tipo de especificação para estimar a taxa." };
   
   // Calcula desconto
   const clientId = process.clientId;
@@ -51,7 +50,7 @@ function calculateGRUForRegistration(process) {
   
   if (clientData) {
     discountCategory = clientData.discountCategory || suggestedDiscountCategory(clientData.profile);
-    const assessment = discountAssessment({ discountCategory });
+    const assessment = discountAssessment(clientData);
     discountPercent = assessment.percent;
   }
 
@@ -63,7 +62,7 @@ function calculateGRUForRegistration(process) {
 
   return {
     type: "pedido_registro",
-    code: GRU_CODE_MAPPING["pedido_registro"],
+    code: GRU_CODE_MAPPING[specificationType],
     processId: process.id,
     brand: process.brand,
     client: clientData ? clientData.name : "Não informado",
@@ -79,7 +78,7 @@ function calculateGRUForRegistration(process) {
     totalComFirstDecade: total + firstDecade,
     valueFormatted: formatMoney(total),
     url: generateGRULink({
-      code: GRU_CODE_MAPPING["pedido_registro"],
+      code: GRU_CODE_MAPPING[specificationType],
       value: total,
       beneficiary: "INPI",
       amount: total,
@@ -89,7 +88,7 @@ function calculateGRUForRegistration(process) {
 }
 
 /**
- * Calcula valor da GRU para renovação
+ * Calcula valor da GRU para prorrogação / renovação do registro
  * @param {Object} process - Processo registrado
  * @returns {Object} Detalhes da GRU
  */
@@ -101,8 +100,24 @@ function calculateGRUForRenewal(process) {
     return { error: "Processo não possui classes informadas." };
   }
 
-  // Renovação tem valor fixo por classe (R$ 880 pré-aprovada, R$ 1720 livre)
-  const perClass = OFFICIAL_FEES.preApproved.full; // Renovação usa valor pré-aprovado
+  const specificationType = process.specificationType;
+  if (!["free", "preApproved"].includes(specificationType)) {
+    return { error: "Edite o processo e confirme o tipo de especificação para estimar a taxa de renovação." };
+  }
+
+  const clientData = process.clientId ? client(process.clientId) : null;
+  let discountCategory = "nao_elegivel";
+  let discountPercent = 0;
+
+  if (clientData) {
+    discountCategory = clientData.discountCategory || suggestedDiscountCategory(clientData.profile);
+    discountPercent = discountAssessment(clientData).percent;
+  }
+
+  // Usa a mesma base tabular de referência por classe com desconto aplicável ao titular;
+  // prazos ordinário/extraordinário e código de serviço devem ser conferidos no e-INPI.
+  const rate = specificationType === "free" ? OFFICIAL_FEES.freeText : OFFICIAL_FEES.preApproved;
+  const perClass = discountPercent === 100 ? 0 : discountPercent === 50 ? rate.discounted : rate.full;
   const total = perClass * classCount;
 
   return {
@@ -110,9 +125,13 @@ function calculateGRUForRenewal(process) {
     code: GRU_CODE_MAPPING["renovacao"],
     processId: process.id,
     brand: process.brand,
-    client: client(process.clientId).name,
+    client: clientData ? clientData.name : "Não informado",
+    clientDocument: clientData ? clientData.document : "",
     classes: classes,
     classCount,
+    specificationType,
+    discountCategory,
+    discountPercent,
     perClass,
     total,
     valueFormatted: formatMoney(total),
@@ -130,15 +149,7 @@ function calculateGRUForRenewal(process) {
  * Gera link para emissão da GRU no portal do INPI
  */
 function generateGRULink(params) {
-  const baseUrl = "https://www.gov.br/inpi/pt-br/assuntos/marcas/gru";
-  const searchParams = new URLSearchParams({
-    cdBeneficiario: "1.6.590", // INPI
-    cdTipoMovimento: params.code,
-    vlValor: String(params.amount),
-    dsDescricao: params.description
-  });
-  
-  return `${baseUrl}?${searchParams.toString()}`;
+  return "https://gru.inpi.gov.br/";
 }
 
 /**
@@ -161,8 +172,8 @@ function generateGRUPDF(gruDetails) {
     </head>
     <body>
       <div class="header">
-        <h1>GUIA DA RECEITA FEDERAL (GRU)</h1>
-        <p>Instituto Nacional da Propriedade Industrial</p>
+        <h1>Estimativa de taxa — MarcaFlow</h1>
+        <p>Resumo para conferência e emissão no portal do INPI</p>
       </div>
 
       <div class="field"><span class="label">Tipo de Serviço:</span> <span class="value">${escapeHtml(gruDetails.type === "pedido_registro" ? "Registro de Marca" : "Renovação de Marca")}</span></div>
@@ -196,32 +207,39 @@ function generateGRUPDF(gruDetails) {
 /**
  * Gera HTML do painel de GRU
  */
-function renderGRUPanel(process) {
+function renderGRUPanel(process, serviceType = "pedido_registro") {
   if (!process) {
-    return '<div class="empty">Selecione um processo para gerar a GRU.</div>';
+    return '<div class="empty">Selecione um processo para preparar a GRU.</div>';
   }
 
-  const gruDetails = calculateGRUForRegistration(process);
-  
+  const gruDetails = serviceType === "renovacao"
+    ? calculateGRUForRenewal(process)
+    : calculateGRUForRegistration(process);
+
   if (gruDetails.error) {
     return `<div class="notice">${escapeHtml(gruDetails.error)}</div>`;
   }
 
+  const serviceTitle = serviceType === "renovacao" ? "Renovação de registro (estimativa ordinária)" : "Pedido de registro";
+
   return `
     <div class="panel" style="margin-top: 15px;">
-      <div class="panel-header"><div><h3>GRU para Registro</h3><p>Marca: ${escapeHtml(gruDetails.brand)}</p></div></div>
+      <div class="panel-header"><div><h3>Estimativa para emissão no INPI — ${escapeHtml(serviceTitle)}</h3><p>Marca: ${escapeHtml(gruDetails.brand)}</p></div></div>
       <div class="panel-body">
-        <div class="field"><span class="label">Código de Atividade:</span> <span class="value">${escapeHtml(gruDetails.code)}</span></div>
+        <p>Este resumo não é uma guia de pagamento. Confirme valores, prazos (ordinário/extraordinário) e descontos no portal oficial. <a href="${escapeHtml(OFFICIAL_FEES.sourceUrl)}" target="_blank" rel="noreferrer">Consultar tabela oficial</a></p>
+        <div class="field"><span class="label">Código de Atividade (referência):</span> <span class="value">${escapeHtml(gruDetails.code)}</span></div>
         <div class="field"><span class="label">Classes:</span> <span class="value">${escapeHtml(gruDetails.classes.join(", "))} (${gruDetails.classCount} classe(s))</span></div>
         ${gruDetails.discountPercent ? `<div class="field"><span class="label">Desconto:</span> <span class="value">${gruDetails.discountPercent}% (${escapeHtml(gruDetails.discountCategory)})</span></div>` : ""}
         <div class="total">
-          <span class="label">VALOR TOTAL:</span> <span class="value">R$ ${gruDetails.total.toFixed(2)}</span>
+          <span class="label">VALOR TOTAL ESTIMADO:</span> <span class="value">R$ ${gruDetails.total.toFixed(2)}</span>
         </div>
         
         <div class="page-actions" style="margin-top: 15px;">
           <a class="primary-button" href="${escapeHtml(gruDetails.url)}" target="_blank" rel="noreferrer">Emitir GRU no INPI ↗</a>
-          <button class="secondary-button" id="download-gru-pdf">📄 Baixar PDF</button>
-          <button class="secondary-button" id="copy-gru-details">📋 Copiar detalhes</button>
+          <a class="secondary-button" href="${IA_MARCAS_URL}" target="_blank" rel="noreferrer">Abrir ia-Marcas ↗</a>
+          ${gruDetails.total > 0 && gruDetails.processId ? '<button type="button" class="secondary-button" id="register-pending-gru">Registrar GRU pendente no Financeiro</button>' : ""}
+          <button type="button" class="secondary-button" id="download-gru-pdf">Baixar resumo HTML</button>
+          <button type="button" class="secondary-button" id="copy-gru-details">📋 Copiar detalhes</button>
         </div>
       </div>
     </div>
@@ -237,7 +255,7 @@ function handleDownloadGRUPDF(gruDetails) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `GRU-${gruDetails.brand}-${Date.now()}.html`;
+  link.download = `estimativa-INPI-${Date.now()}.html`;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -274,5 +292,6 @@ export {
   generateGRUPDF,
   renderGRUPanel,
   GRU_CODE_MAPPING,
-  DISCOUNT_CODE_MAPPING
+  DISCOUNT_CODE_MAPPING,
+  IA_MARCAS_URL
 };

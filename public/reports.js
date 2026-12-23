@@ -3,9 +3,9 @@
  * Geração de relatórios HTML/PDF customizáveis
  */
 
-import { data, client } from "./store.js?v=2026.08.29";
-import { escapeHtml, downloadJson } from "./utils.js?v=2026.08.29";
-import { formatDate, daysUntil, statusTone, processRisk, legalRisk, formatMoney } from "./business.js?v=2026.08.29";
+import { data, client } from "./store.js?v=2026.12.01";
+import { escapeHtml, downloadJson } from "./utils.js?v=2026.12.01";
+import { formatDate, daysUntil, statusTone, processRisk, legalRisk, formatMoney } from "./business.js?v=2026.12.01";
 
 /**
  * Gera relatório HTML de andamento de processo
@@ -114,7 +114,7 @@ function generateProcessReport(processId, options = {}) {
         <p style="margin-top: 10px; font-size: 11px; color: #999;">Este relatório é informativo e não constitui parecer jurídico.</p>
       </div>
       
-      <button class="print-btn" onclick="window.print()">🖨️ Imprimir / Salvar PDF</button>
+      <p class="print-btn">Para imprimir ou salvar em PDF, use Imprimir no menu do navegador.</p>
     </body>
     </html>
   `;
@@ -205,7 +205,7 @@ function generateClientSummaryReport(clientId) {
         <p>MarcaFlow - Tecnologia para Propriedade Industrial</p>
       </div>
       
-      <button class="print-btn" onclick="window.print()">🖨️ Imprimir / Salvar PDF</button>
+      <p class="print-btn">Para imprimir ou salvar em PDF, use Imprimir no menu do navegador.</p>
     </body>
     </html>
   `;
