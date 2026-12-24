@@ -4,7 +4,7 @@ import {
   readLimitedJson,
   sanitizeText
 } from "../_shared/firebase-auth.js";
-import { inpiBackend } from '../_shared/inpi-backend.js';
+import { inpiBackend, inpiSyncHealthy } from '../_shared/inpi-backend.js';
 
 function sanitizeProcesses(rawList) {
   if (!Array.isArray(rawList)) return [];
@@ -40,7 +40,7 @@ export async function onRequestGet(context) {
     return json({ configured: true, ok: false, fallback: true, error: "Serviço próprio INPI inacessível no momento." }, 200);
   }
   const health = await response.json().catch(() => ({}));
-  return json({ configured: true, fallback: false, ...health }, 200);
+  return json({ configured: true, fallback: false, ...health, ok: Boolean(health.ok) && inpiSyncHealthy(health) }, 200);
 }
 
 export async function onRequestPost(context) {

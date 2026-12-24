@@ -25,6 +25,8 @@ O alarme persistente do próprio Durable Object consulta o portal oficial a cada
 
 Não há polling contínuo, servidor contratado ou IA paga. O serviço hiberna quando ocioso. A análise retorna resumo determinístico; prazos e colidências devem ser conferidos nas fontes oficiais. A operação depende das franquias Cloudflare e do portal INPI, sem depender do Mac ou de sessões CLI para tarefas já instaladas.
 
+O probe público e o monitor autenticado acusam falha do atualizador ou ausência de sincronização bem-sucedida nas últimas duas horas. O catálogo preenchido não encobre um alarme interrompido. A consulta à última edição completa permanece disponível enquanto o problema é corrigido.
+
 ## Custos e limites
 
 Somente Workers Free e SQLite-backed Durable Objects Free. Nenhuma assinatura, plano ou recurso pago deve ser ativado para esta integração. A franquia atual inclui 100.000 requisições/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia, 5 GB de armazenamento total e 13.000 GB-s/dia de duração. Conferir também o limite gratuito por objeto. As franquias são compartilhadas com os outros serviços da conta; ao esgotá-las, operações podem falhar até a renovação, sem upgrade automático.

@@ -1,5 +1,14 @@
 import { resolveBackendBaseUrl } from './firebase-auth.js';
 
+// Disponibilidade do catálogo e atualização da RPI são verificações distintas.
+// Duas horas dão margem a quatro execuções, sem ocultar um alarme interrompido.
+export function inpiSyncHealthy(health, now = Date.now()) {
+  const scheduler = health?.scheduler;
+  if (!scheduler?.enabled) return true;
+  const last = Date.parse(scheduler.lastSuccessAt || '');
+  return !scheduler.lastError && Number.isFinite(last) && now - last >= -60000 && now - last <= 7200000;
+}
+
 // O binding chama um Worker privado; URLs HTTPS continuam disponíveis para
 // instalações que já hospedem o índice externamente.
 export function inpiBackend(env = {}) {
