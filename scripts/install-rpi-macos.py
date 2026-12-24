@@ -21,7 +21,9 @@ SOURCES = ("baixar_rpi.py", "monitorar_rpi.py", "services/inpi-index/inpi_core.p
            "services/inpi-index/rpi_sync.py", "services/inpi-index/server.py", "scripts/monitor-production.js")
 
 
-def prepare_install(project: Path, library: Path, python: str, node: str) -> dict:
+def prepare_install(project: Path, library: Path, python: str, node: str, local_index: bool = False) -> dict:
+    cloud_config = project / 'ops/inpi-cloud.json'
+    cloud_mode = cloud_config.exists() and json.loads(cloud_config.read_text()).get('hosting') == 'cloudflare-sqlite' and not local_index
     runtime = library / "Application Support" / "MarcaFlow" / "rpi"
     logs = library / "Logs" / "MarcaFlow"
     agents = library / "LaunchAgents"
@@ -74,13 +76,15 @@ def prepare_install(project: Path, library: Path, python: str, node: str) -> dic
     if token_file.exists():
         definitions[LABELS[0]]["EnvironmentVariables"]["INPI_SERVICE_TOKEN_FILE"] = str(token_file)
     tunnel_token_file = runtime / "secrets" / "cloudflare-tunnel-token"
-    if tunnel_token_file.exists():
+    if tunnel_token_file.exists() and not cloud_mode:
         cloudflared = shutil.which("cloudflared")
         if not cloudflared or not token_file.exists():
             raise RuntimeError("Túnel exige cloudflared instalado e token de autenticação do índice.")
         definitions[LABELS[2]] = {**common, "KeepAlive": True, "ThrottleInterval": 30,
             "ProgramArguments": [cloudflared, "tunnel", "--no-autoupdate", "--loglevel", "warn",
                                  "--metrics", "127.0.0.1:20251", "run", "--token-file", str(tunnel_token_file)]}
+    if cloud_mode:
+        definitions.pop(LABELS[0])
     paths = []
     for label, definition in definitions.items():
         definition.update(Label=label, StandardOutPath=str(logs / f"{label}.log"), StandardErrorPath=str(logs / f"{label}.error.log"))
@@ -91,7 +95,7 @@ def prepare_install(project: Path, library: Path, python: str, node: str) -> dic
         temporary.replace(target)
         paths.append(str(target))
     metadata = {"runtime": str(runtime), "release": str(release), "sourceRoot": str(project),
-                "sourceHash": digest.hexdigest(), "agents": paths}
+                "sourceHash": digest.hexdigest(), "agents": paths, "mode": "cloud-monitor" if cloud_mode else "local-index"}
     (runtime / "installed.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return metadata
 
@@ -100,13 +104,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare-only", action="store_true", help="Gera arquivos sem carregar serviços; permite validação isolada.")
     parser.add_argument("--library-root", type=Path, default=Path.home() / "Library")
+    parser.add_argument("--local-index", action="store_true", help="Inicia explicitamente a instalação legada do índice neste Mac.")
     args = parser.parse_args()
     if not args.prepare_only and (sys.platform != "darwin" or args.library_root != Path.home() / "Library"):
         raise RuntimeError("A instalação ativa exige o Library do usuário atual no macOS.")
     node = shutil.which("node")
     if not node:
         raise RuntimeError("Node.js 22.22.2+ não encontrado no PATH.")
-    metadata = prepare_install(ROOT, args.library_root, shutil.which("python3") or sys.executable, node)
+    metadata = prepare_install(ROOT, args.library_root, shutil.which("python3") or sys.executable, node, args.local_index)
     # Só a instalação explícita substitui o serviço; os testes nunca chamam launchctl.
     domain = f"gui/{os.getuid()}"
     if not args.prepare_only:
@@ -123,6 +128,9 @@ def main() -> int:
     if args.prepare_only:
         print(json.dumps(metadata, indent=2))
         return 0
+    for label in (LABELS[0], LABELS[2]):
+        action = "disable" if metadata["mode"] == "cloud-monitor" else "enable"
+        subprocess.run(["launchctl", action, f"{domain}/{label}"], capture_output=True, check=True)
     for path in metadata["agents"]:
         # O launchd pode concluir o bootout de forma assíncrona (erro EIO).
         for attempt in range(5):
@@ -132,6 +140,9 @@ def main() -> int:
             time.sleep(1)
         else:
             raise RuntimeError(f"Falha ao carregar {Path(path).name}: {result.stderr.decode(errors='replace').strip()}")
+    if metadata["mode"] == "cloud-monitor":
+        print(json.dumps({"installed": True, **metadata, "index": "Cloudflare SQLite; independente do Mac"}, indent=2))
+        return 0
     for _ in range(90):
         try:
             with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as response:

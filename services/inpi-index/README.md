@@ -1,81 +1,59 @@
-# Serviço Próprio INPI Index + Vigília RPI + Análise IA
+# Índice INPI em nuvem
 
-Backend independente (Python 3 + SQLite FTS5, sem dependências pagas de terceiros) para:
-
-1. **Vigiar e baixar a RPI** automaticamente assim que uma nova edição `RMxxxx.zip` é publicada em `https://revistas.inpi.gov.br/rpi/`.
-2. **Indexar processos, marcas, classes de Nice, titulares, despachos e `<texto-complementar>`** em SQLite FTS5 com normalização e chave fonética em português.
-3. **Executar busca prévia** (`/search`) e histórico por número (`/process/<numero>`).
-4. **Cruzar carteira e detectar colidências na última RPI** (`/portfolio/analyze`), acionando a IA configurada (`DEEPSEEK_API_KEY` ou `AI_API_BASE` compatível com OpenAI/Ollama, com fallback determinístico offline) somente sobre os achados.
-
-## Execução local ou Docker
-
-```sh
-# 1) Indexar XMLs locais da pasta importacoes/ em data/inpi-index.db
-npm run inpi:ingest
-
-# 2) Subir o serviço local com vigília automática da RPI
-npm run inpi:service
-
-# Ou via Docker Compose (da pasta services/inpi-index/)
-INPI_SERVICE_TOKEN=troque-por-um-segredo-forte docker compose up -d --build
-```
-
-## Carga inicial manual (RPIs específicas ou Dados Abertos)
-
-```sh
-python3 services/inpi-index/ingest.py --xml importacoes/RM2890.xml importacoes/RM2891.xml --csv dados-abertos.csv
-```
-
-O índice cobre somente as edições/CSVs efetivamente importados. Atualizar a última RPI não cria uma base histórica completa de marcas. O `/health` informa a última edição, o número real de edições e `coverage: imported-editions-only`.
-
-## Automação persistente no macOS
-
-```sh
-zsh instalar_agendamento_macos.sh
-curl --fail http://127.0.0.1:8080/health
-```
-
-A instalação gera os plists para o usuário atual, copia apenas o código necessário para um snapshot em `~/Library/Application Support/MarcaFlow/rpi/releases/` e inicia os LaunchAgents:
-
-- `br.com.marcaflow.monitor-rpi`: API em loopback com reinício automático, consulta do portal a cada 1800 segundos, indexação e relatório da carteira monitorada.
-- `br.com.marcaflow.production-monitor`: cinco probes HTTP do site, incluindo readiness do índice, a cada 1800 segundos, com resultado em `relatorios/production-status.json`.
-- `br.com.marcaflow.inpi-tunnel`: conector Cloudflare privado com reinício automático, instalado quando o token do túnel está presente no diretório privado.
-
-O processo não precisa ler scripts, dados ou logs em `Documents`. Na primeira instalação, o banco existente em `data/inpi-index.db` é copiado com `sqlite3.backup()` e passa por `integrity_check`. A cópia de origem permanece preservada. O banco operacional passa a ser `~/Library/Application Support/MarcaFlow/rpi/data/inpi-index.db`; a carteira monitorada fica no mesmo runtime em `carteira-monitorada.json`. Reinstalar atualiza o código, preservando banco e carteira operacionais. Para mudar a carteira da automação, edite essa cópia explicitamente.
-
-Depois da primeira carga, a vigília importa em ordem as edições entre a última conhecida e a mais recente do portal. Erros de download, XML, índice ou relatório ficam registrados e a próxima tentativa retoma sem pular edições. Lacunas acima de 52 edições exigem carga histórica explícita. Downloads usam arquivos temporários e validam XML e edição antes de substituir arquivos existentes.
-
-Confira `scheduler.lastSuccessAt`, `lastCheckAt` e `lastError` em `/health` e em `relatorios/rpi-status.json`. `portfolioStatus: empty` informa que ainda não há processos numerados na carteira; isso não bloqueia a atualização global do índice. A API pode responder enquanto a primeira sincronização ainda está em andamento: `ok: false` nessa fase não equivale a serviço parado. Logs ficam em `~/Library/Logs/MarcaFlow`. Reinstale após atualizar o checkout. `zsh remover_agendamento_macos.sh` remove os dois LaunchAgents e preserva os dados e logs. `rodar_monitoramento.sh` continua sendo uma execução manual no checkout, sem notificação por padrão; `--notify` é explícito.
-
-Os serviços rodam somente durante a sessão do usuário. Suspensão, logout e falta de rede impedem execução; o monitor local complementa os atrasos do Actions, sem prometer disponibilidade contínua. A conexão não abre portas de entrada nem cria URL pública para a origem.
-
-## Integração com o MarcaFlow (Cloudflare Pages)
-
-O ambiente configurado utiliza a infraestrutura Cloudflare existente e o índice do Mac:
+O site usa a conta Cloudflare existente, sem depender de computador ligado:
 
 ```mermaid
 flowchart LR
-  U[Usuário autenticado] --> P[Cloudflare Pages /api/inpi-search]
-  P -->|binding INPI_INDEX| W[Worker privado]
-  W -->|VPC Service + Tunnel| M[Mac: SQLite FTS5 em 127.0.0.1:8080]
+  U[Usuário com login Firebase] --> P[Pages /api/inpi-search]
+  P -->|binding INPI_INDEX| W[Worker privado marcaflow-inpi-cloud]
+  W --> D[Durable Object: SQLite persistente]
+  C[Cron Cloudflare a cada 30 minutos] --> W
+  D -->|Download HTTPS| R[Portal oficial RPI]
 ```
 
-- Pages exige Firebase JWT antes de consultar o índice. `INPI_INDEX` é um Service binding para `marcaflow-inpi-bridge`; não requer `INPI_INDEX_URL` nesse modo.
-- O Worker tem `workers_dev=false`, previews desabilitados, nenhuma rota pública e somente um VPC Service, fixado em `127.0.0.1:8080`. O túnel não publica aplicações ou redes inteiras.
-- `INPI_SERVICE_TOKEN` é um secret criptografado de Pages. A mesma credencial é lida pela origem em `INPI_SERVICE_TOKEN_FILE`; o instalador usa apenas o caminho, nunca o valor, no plist. Token do serviço e do conector ficam em `~/Library/Application Support/MarcaFlow/rpi/secrets/`, com permissão 0600, fora do Git. Não copiar credenciais para logs ou comandos.
-- `/ready` da origem exige essa credencial. O probe público `/api/inpi-health` retorna apenas disponibilidade, edição e escopo de cobertura. Credencial incorreta, túnel parado ou índice não pronto retornam indisponibilidade.
-- A consulta externa HTTPS legada continua suportada por `INPI_INDEX_URL`, sempre acompanhada de `INPI_SERVICE_TOKEN`.
+`ops/inpi-cloud.json` identifica o serviço. `workers_dev=false`, previews desabilitados e ausência de rotas mantêm a origem privada. Pages valida o JWT Firebase; Pages e Worker exigem o mesmo secret `INPI_SERVICE_TOKEN`. Nenhum segredo fica no frontend ou Git. O monitor autenticado informa `hosting=cloudflare-sqlite`, `macRequired=false` e o agendador. `/api/inpi-health` expõe somente disponibilidade, edição e cobertura.
 
-Identificadores não secretos estão em [ops/inpi-private.json](../../ops/inpi-private.json). O Worker usa o Service ID versionado em `workers/inpi-bridge/wrangler.toml`. O deploy controlado publica primeiro o Worker privado, depois Pages, e verifica a conexão completa. A CI valida o bundle com `wrangler deploy --dry-run`.
+## Armazenamento e cobertura
 
-### Custos e limites
+Os registros e despachos históricos são armazenados em blocos pequenos com prefixos numéricos que não se sobrepõem. A divisão é adaptativa; nenhum processo é eliminado para caber na franquia. FTS5 seleciona blocos, e os registros são filtrados e classificados individualmente por número, texto, fonética e classes. A análise percorre os candidatos da edição, preservando também colidências aproximadas sem prefixo em comum.
 
-Não foi contratado servidor, banco, armazenamento ou plano adicional. O índice e a vigília continuam no Mac. Os [primeiros 1.000 túneis são incluídos sem custo](https://developers.cloudflare.com/tunnel/features/tunnels-for-platforms/), [Service bindings não acrescentam cobrança](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) e [Workers VPC está gratuito durante a beta atual](https://developers.cloudflare.com/workers-vpc/). As chamadas de Pages continuam sujeitas à franquia do plano existente. Nenhum recurso de IA pago foi habilitado para a origem; sem provedor configurado, a análise usa o fallback determinístico.
+SQLite persiste fora da memória e sobrevive a reinícios e novas publicações. A carga inicial preserva as edições 2890, 2891, 2918, 2919 e 2920 e seus 164.216 processos. A cobertura é `imported-editions-only`: não é base histórica completa nem garantia de disponibilidade de marca. Lacunas anteriores permanecem explícitas.
 
-Essa condição do VPC é a vigente em 23/12/2026 e deve ser revista quando a beta terminar; não representa uma promessa de gratuidade futura do fornecedor. A disponibilidade da busca depende do Mac ligado, com sessão iniciada e internet. O restante do site e os dados Firestore permanecem na infraestrutura de nuvem existente.
+## Atualização automática
 
-### Verificação e retorno
+O Cron Trigger `17,47 * * * *` consulta o portal oficial. Importa no máximo uma edição pendente por execução, sem saltar a sequência. Lacunas acima de 52 edições exigem intervenção explícita. ZIP é lido em streaming com limite de 64 MiB; o XML tem limite de 256 MiB, rejeita DTD e valida edição, data, estrutura e encerramento antes de gravar. Cada edição inteira e seu marcador são confirmados na mesma transação. Falha preserva a última edição completa e fica em `scheduler.lastError`.
 
-Execute `node scripts/smoke-inpi-live.mjs --execute` para testar anonimato recusado, segredo incorreto recusado, busca por um registro público conhecido, monitoramento autenticado e análise sem processos. O ensaio cria uma identidade sintética Firebase e a exclui ao finalizar; não grava carteiras ou clientes. O relatório sanitizado fica em `relatorios/inpi-integracao-publica-smoke.json`.
+Não há polling contínuo, servidor contratado ou IA paga. O serviço hiberna quando ocioso. A análise retorna resumo determinístico; prazos e colidências devem ser conferidos nas fontes oficiais. A operação depende das franquias Cloudflare e do portal INPI, sem depender do Mac ou de sessões CLI para tarefas já instaladas.
 
-Para interromper a conexão privada, descarregue somente `br.com.marcaflow.inpi-tunnel` com `launchctl bootout gui/$(id -u)/br.com.marcaflow.inpi-tunnel`. Os endpoints informam indisponibilidade; banco e demais serviços ficam preservados. Para retorno de publicação, selecione o deployment Pages anterior e avalie as regras separadamente. Não excluir o índice nem as cópias como parte do retorno. Para revogar uma credencial comprometida, rotacione os tokens do túnel e do serviço no Cloudflare e no diretório privado, reinstale o LaunchAgent e publique o secret correspondente em Pages antes de validar novamente.
+## Custos e limites
+
+Somente Workers Free e SQLite-backed Durable Objects Free. Nenhuma assinatura, plano ou recurso pago deve ser ativado para esta integração. A franquia atual inclui 100.000 requisições/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia, 5 GB de armazenamento total e 13.000 GB-s/dia de duração. Conferir também o limite gratuito por objeto. As franquias são compartilhadas com os outros serviços da conta; ao esgotá-las, operações podem falhar até a renovação, sem upgrade automático.
+
+O contador `writeBudget` registra linhas reportadas pelo SQLite. O catálogo interrompe novas cargas ao chegar a 60 mil por dia e adia atualização se já usou mais de 20 mil. É uma margem operacional, não uma medição dos outros projetos ou garantia do máximo de uma transação em andamento. Observar métricas globais antes de cargas grandes. Nenhum limite de CPU pago é configurado.
+
+Referências: [preços e franquias](https://developers.cloudflare.com/durable-objects/platform/pricing/), [limites](https://developers.cloudflare.com/durable-objects/platform/limits/), [SQLite e FTS5](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). A produção não usa mais a beta de Workers VPC.
+
+## Primeira migração, explícita e retomável
+
+1. Executar a CI e publicar `workers/inpi-cloud/wrangler.toml` na conta existente. Configurar o secret com a credencial já usada em Pages, via stdin seguro; não inserir valores em argumentos ou logs.
+2. Exportar snapshot consistente, somente com dados públicos INPI:
+
+```sh
+python3 scripts/export-inpi-cloud.py --db "$HOME/Library/Application Support/MarcaFlow/rpi/data/inpi-index.db" --out data/inpi-cloud-seed
+```
+
+3. Iniciar `node scripts/inpi-cloud-proxy.mjs`: proxy temporário em loopback, remote preview e binding privado, sem URL pública de administração. Em outro terminal: `node scripts/bootstrap-inpi-cloud.mjs --execute --seed data/inpi-cloud-seed`.
+4. O bootstrap verifica SHA-256 por parte, recusa sobreposição, ordem incorreta ou totais divergentes, e retoma da última parte confirmada. A origem fica indisponível durante a preparação. Ao concluir, o bootstrap fecha e não pode sobrescrever a base ativa.
+5. Conferir readiness, consumo e sincronização pelo proxy antes de publicar Pages com o binding novo. Encerrar o proxy. Não repetir bootstrap sobre produção como tentativa de conserto; investigar e usar migração compatível.
+6. Executar `node scripts/smoke-inpi-live.mjs --execute`: conta Firebase temporária, busca de processo conhecido, anonimato recusado, hospedagem em nuvem e análise. Não exige API local ou credencial de serviço; remove a conta ao finalizar. Relatório sanitizado em `relatorios/inpi-integracao-publica-smoke.json`.
+7. Desativar API/vigília e túnel do Mac e repetir os probes e o teste autenticado. Esse é o critério de independência local.
+
+As partes em `data/` são ignoradas pelo Git. Não contêm carteira, clientes ou credenciais. O banco original é preservado; o snapshot temporário é removido ao terminar. A publicação normal atualiza código e preserva o SQLite em nuvem.
+
+## Mac, desenvolvimento e retorno
+
+`zsh instalar_agendamento_macos.sh` instala somente o monitor público complementar no modo nuvem. Descarrega e desabilita `br.com.marcaflow.monitor-rpi` e `br.com.marcaflow.inpi-tunnel`, preservando banco, carteira, segredos e logs. O monitor salva `~/Library/Application Support/MarcaFlow/rpi/relatorios/production-status.json`. Complementa o monitor do GitHub; não é dependência do site.
+
+Para iniciar a instalação legada explicitamente: `zsh instalar_agendamento_macos.sh --local-index`. Mantém API em `127.0.0.1:8080`, vigília e, se credenciado, túnel. O Worker `inpi-bridge` e `ops/inpi-private.json` são referência de retorno; Pages atualmente aponta à nuvem. Não alternar o site antes de validar a origem escolhida.
+
+Para retornar só código, publicar a versão anterior do Worker e conferir compatibilidade do SQLite. Retornar o índice ao Mac exige habilitar a origem legada, conferir edição e então publicar Pages com o binding anterior. Não apagar catálogo em nuvem, índice local ou backups como parte do retorno. A migração não modifica o backup manual do Firestore nem ativa R2 ou rotinas comerciais novas.
