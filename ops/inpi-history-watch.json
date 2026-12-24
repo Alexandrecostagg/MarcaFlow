@@ -1,0 +1,10 @@
+{
+  "repository": "Alexandrecostagg/MarcaFlow",
+  "issue": 31,
+  "owner": "Alexandrecostagg",
+  "endpoint": "https://marcaflow.pages.dev/api/inpi-history",
+  "from": 2890,
+  "to": 2920,
+  "expected": 31,
+  "costPolicy": "Existing public repository, standard Ubuntu runner, no artifacts or cache, Cloudflare Free only"
+}
