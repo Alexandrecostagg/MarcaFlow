@@ -37,6 +37,7 @@ test('catálogo SQLite real: autenticação, importação íntegra, busca e aná
   assert.equal((await call('/ready', undefined, 'wrong')).status, 401);
   assert.equal((await call('/ready')).status, 503);
   const groups = [{ prefix: '900', records: [record('900000001', 'SOLAR'), record('900000002', 'SOLARIS'), record('900000003', 'Outra Marca')] }];
+  groups[0].records[0].history.unshift({ ...groups[0].records[0].history[0], rpi: '2998', publication_date: '2026-12-15' });
   const m = await seed(call, groups);
   const health = await (await call('/ready')).json();
   assert.equal(health.macRequired, false); assert.equal(health.totalProcesses, 3); assert.ok(health.writeBudget.rows < 100);
@@ -45,7 +46,7 @@ test('catálogo SQLite real: autenticação, importação íntegra, busca e aná
   const text = await (await call('/search?q=SOLAR&classes=25')).json();
   assert.deepEqual(new Set(text.results.map(r => r.number)), new Set(['900000001', '900000002']));
   assert.equal(text.results.some(r => r.brand === 'Outra Marca'), false); // FTS seleciona o bloco, não torna todos os registros correspondentes.
-  const proc = await (await call('/process/900000001')).json(); assert.equal(proc.dispatches.length, 1);
+  const proc = await (await call('/process/900000001')).json(); assert.equal(proc.dispatches.length, 2); assert.equal(proc.dispatches[0].rpi, '2999');
   await mf.unsafeEvictDurableObject('', 'InpiCatalog', { name: 'catalog-v1' });
   assert.equal((await (await call('/ready')).json()).totalProcesses, 3);
   assert.equal((await call('/process/999999999')).status, 404);
@@ -103,6 +104,15 @@ test('parser streaming: edição/data, titular, classes, despacho e limites de X
   assert.throws(() => rpiParser(3000).write(sample(3001)), /Edição/);
   assert.throws(() => rpiParser(3000).write(sample(3000).replace('29/12/2026', '31/02/2026')), /Data/);
   assert.throws(() => rpiParser(3000).write('<!DOCTYPE revista [<!ENTITY x "x">]>' + sample(3000)), /DTD/);
+  const nested = rpiParser(3000);
+  nested.write(sample(3000).replace('<procurador>Procurador Público</procurador>', '').replace('<texto-complementar>', '<protocolo><procurador>Representante do protocolo</procurador></protocolo><texto-complementar>'));
+  assert.equal(nested.close().records[0].attorney, '');
+  const first = rpiParser(3000);
+  first.write(sample(3000).replace('<despachos>', '<procurador>Outro representante</procurador><despachos>'));
+  assert.equal(first.close().records[0].attorney, 'Procurador Público');
+  const fallback = rpiParser(3000);
+  fallback.write(sample(3000).replace('<processo numero="900200001">', '<processo numero="900200001" nome="Marca do atributo">').replace('<nome>Solar Café</nome>', ''));
+  assert.equal(fallback.close().records[0].brand, 'Marca do atributo');
   assert.equal(editionFromPortal('<a href="RM2999.zip">2027</a><a href="RM3000.zip">Atual</a>'), 3000);
   await assert.rejects(downloadEdition(3000, async () => new Response(new Uint8Array([1, 2, 3]))));
   await assert.rejects(downloadEdition(3000, async () => new Response(zipSync({ 'one.xml': strToU8(xml), 'two.xml': strToU8(xml) }))), /único/);

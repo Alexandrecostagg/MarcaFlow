@@ -257,7 +257,7 @@ export class InpiCatalog extends DurableObject {
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
       if (/^\/process\/\d{1,20}$/.test(url.pathname) && request.method === 'GET') {
         const record = this.record(url.pathname.split('/').at(-1)); if (!record) throw new RequestError('Processo não encontrado no índice.', 404);
-        const { history, ...fields } = record; return json({ ...fields, classesList: classes(record.classes), dispatches: history });
+        const { history, ...fields } = record; return json({ ...fields, classesList: classes(record.classes), dispatches: [...history].sort((a, b) => b.publication_date.localeCompare(a.publication_date) || Number(b.rpi) - Number(a.rpi)) });
       }
       if (url.pathname === '/portfolio/analyze' && request.method === 'POST') return json(this.analyze((await readBody(request)).value));
       if (url.pathname === '/rpi/sync' && request.method === 'POST') {

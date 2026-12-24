@@ -19,7 +19,7 @@ export async function latestEdition(fetchImpl = fetch) {
 }
 export function rpiParser(expected) {
   const parser = new SaxesParser(), path = [], records = [];
-  let edition, publicationDate, record, dispatch, field, text = '';
+  let edition, publicationDate, record, dispatch, field, attorneySeen = false, fallbackBrand = '', text = '';
   parser.on('doctype', () => { throw new Error('DTD não permitido no XML da RPI.'); });
   parser.on('opentag', tag => {
     path.push(tag.name);
@@ -30,25 +30,28 @@ export function rpiParser(expected) {
       publicationDate = m ? `${m[3]}-${m[2]}-${m[1]}` : raw;
       addDays(publicationDate, 0);
     }
-    if (tag.name === 'processo') record = { number: digits(tag.attributes.numero), brand: '', presentation: '', classes: [], holders: [], attorney: '', dispatches: [] };
+    if (tag.name === 'processo') { record = { number: digits(tag.attributes.numero), brand: '', presentation: '', classes: [], holders: [], attorney: '', dispatches: [] }; attorneySeen = false; fallbackBrand = clean(tag.attributes.nome); }
     if (!record) return;
     if (tag.name === 'marca') { record.presentation = clean(tag.attributes.apresentacao); record.brand = clean(tag.attributes.nome); }
     if (tag.name === 'classe-nice' && tag.attributes.codigo && !record.classes.includes(tag.attributes.codigo)) record.classes.push(tag.attributes.codigo);
     if (tag.name === 'titular') { const name = clean(tag.attributes['nome-razao-social']); if (name && !record.holders.includes(name)) record.holders.push(name); }
     if (tag.name === 'despacho') dispatch = { code: clean(tag.attributes.codigo) || 'Sem codigo', name: clean(tag.attributes.nome) || 'Despacho sem nome', complementaryText: '' };
-    if ((tag.name === 'nome' && path.at(-2) === 'marca') || tag.name === 'procurador' || tag.name === 'texto-complementar') { field = tag.name; text = ''; }
+    const directAttorney = tag.name === 'procurador' && path.at(-2) === 'processo' && !attorneySeen;
+    if (directAttorney) attorneySeen = true;
+    if ((tag.name === 'nome' && path.at(-2) === 'marca') || directAttorney || tag.name === 'texto-complementar') { field = tag.name; text = ''; }
   });
   const append = value => { if (field) { text += value; if (text.length > 1000000) throw new Error('Campo XML acima do limite.'); } };
   parser.on('text', append); parser.on('cdata', append);
   parser.on('closetag', tag => {
     if (record && field === tag.name) {
-      if (field === 'nome') record.brand = clean(text);
+      if (field === 'nome') record.brand = clean(text) || record.brand;
       if (field === 'procurador') record.attorney = clean(text);
       if (field === 'texto-complementar' && dispatch) dispatch.complementaryText = clean(text);
       field = null;
     }
     if (tag.name === 'despacho' && record && dispatch) { record.dispatches.push(dispatch); dispatch = null; }
     if (tag.name === 'processo' && record) {
+      record.brand ||= fallbackBrand;
       if (!/^\d{1,20}$/.test(record.number)) throw new Error('Número do processo inválido no XML.');
       records.push(record); record = null;
       if (records.length > 100000) throw new Error('Edição acima do limite de processos por atualização gratuita.');
