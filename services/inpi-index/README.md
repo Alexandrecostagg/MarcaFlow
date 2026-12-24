@@ -17,7 +17,9 @@ flowchart LR
 
 Os registros e despachos históricos são armazenados em blocos pequenos com prefixos numéricos que não se sobrepõem. A divisão é adaptativa; nenhum processo é eliminado para caber na franquia. FTS5 seleciona blocos, e os registros são filtrados e classificados individualmente por número, texto, fonética e classes. A análise percorre os candidatos da edição, preservando também colidências aproximadas sem prefixo em comum.
 
-SQLite persiste fora da memória e sobrevive a reinícios e novas publicações. A carga inicial preserva as edições 2890, 2891, 2918, 2919 e 2920 e seus 164.216 processos. A cobertura é `imported-editions-only`: não é base histórica completa nem garantia de disponibilidade de marca. Lacunas anteriores permanecem explícitas.
+SQLite persiste fora da memória e sobrevive a reinícios e novas publicações. A carga inicial preserva as edições 2890, 2891, 2918, 2919 e 2920 e seus 164.216 processos. A carga histórica preenche lacunas explicitamente configuradas, inicialmente 2892–2917, completando a janela 2890–2920. O monitor autenticado informa `coverageRange` e o progresso `history`, com edições pendentes. A cobertura continua `imported-editions-only`: não é todo o acervo INPI nem garantia de disponibilidade de marca.
+
+Os blocos novos usam compressão sem perda `MFZ1` e os leitores também aceitam JSON legado. Blocos existentes são convertidos somente quando alterados, sem duplicar o catálogo. O índice de busca só é regravado quando seus termos mudam. Importar uma edição antiga acrescenta despachos e processos ausentes, preservando marca, titular, classe e último despacho já conhecidos de uma edição mais recente. A última RPI global nunca retrocede.
 
 ## Atualização automática
 
@@ -31,9 +33,29 @@ O probe público e o monitor autenticado acusam falha do atualizador ou ausênci
 
 Somente Workers Free e SQLite-backed Durable Objects Free. Nenhuma assinatura, plano ou recurso pago deve ser ativado para esta integração. A franquia atual inclui 100.000 requisições/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia, 5 GB de armazenamento total e 13.000 GB-s/dia de duração. Conferir também o limite gratuito por objeto. As franquias são compartilhadas com os outros serviços da conta; ao esgotá-las, operações podem falhar até a renovação, sem upgrade automático.
 
-O contador `writeBudget` registra linhas reportadas pelo SQLite. O catálogo interrompe novas cargas ao chegar a 60 mil por dia e adia atualização se já usou mais de 20 mil. É uma margem operacional, não uma medição dos outros projetos ou garantia do máximo de uma transação em andamento. Observar métricas globais antes de cargas grandes. Cada reagendamento do alarme acrescenta uma linha gravada, cerca de 48 por dia. Nenhum limite de CPU pago é configurado.
+O contador `writeBudget.nativeRowsKnown` registra gravações confirmadas reportadas pelo SQLite; `rows` inclui também reservas cujo consumo ficou incerto após interrupção ou rollback. A carga histórica reserva pelo menos 10 mil linhas antes de baixar cada edição e só inicia se couber no teto de 45 mil/dia. Uma edição histórica que ultrapassa 10 mil gravações tem sua transação cancelada; a reserva permanece contabilizada. Restam margens para atualizações novas e outros projetos. O limite geral do catálogo é 60 mil/dia, e novas edições exigem 10 mil de margem. Estes contadores não medem outros projetos; observar métricas globais antes de ativar cargas grandes.
+
+No Free, o teto por objeto é 1 GB e o total da conta é 5 GB. A carga histórica pausa antes de começar se o banco já ocupa 750 MB; se a transação atingir 900 MB, é cancelada integralmente. Ao esgotar o orçamento diário, a rotina retoma após 00:01 UTC, sem forçar reset de contador ou upgrade. Durante a carga, os alarmes ocorrem a cada minuto; em pausa ou sem pendências, a cada 30 minutos. As escritas de controle também são contabilizadas. Nenhum limite de CPU pago é configurado.
 
 Referências: [preços e franquias](https://developers.cloudflare.com/durable-objects/platform/pricing/), [limites](https://developers.cloudflare.com/durable-objects/platform/limits/), [SQLite e FTS5](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). A produção não usa mais a beta de Workers VPC.
+
+## Carga histórica autônoma
+
+Depois de publicar o Worker validado, iniciar o proxy privado temporário `node scripts/inpi-cloud-proxy.mjs` e executar:
+
+```sh
+node scripts/inpi-history.mjs --action start --from 2890 --to 2920 --execute
+node scripts/inpi-history.mjs --action status
+# Controle opcional do operador:
+node scripts/inpi-history.mjs --action pause --execute
+node scripts/inpi-history.mjs --action resume --execute
+```
+
+Encerrar o proxy após configurar: o Mac, a CLI e o proxy não executam downloads nem retomadas. O mesmo alarme persistente prioriza novas RPIs; se nenhuma foi importada naquela invocação, processa no máximo uma lacuna, da mais recente para a mais antiga. Um plano confirma edição e registros atomicamente; repetição não duplica registros ou despachos. Arquivo ausente/inválido mantém a lacuna e aplica espera crescente, sem saltá-la. Pausas históricas não tornam a sincronização corrente artificialmente desatualizada. `paused-storage` requer avaliação do operador; não contrata espaço.
+
+Antes de iniciar, o serviço obtém um bookmark PITR real do estado anterior; o operador guarda esse identificador em `relatorios/inpi-history-recovery.json` (ignorado pelo Git, modo 0600). O bookmark tem a janela de 30 dias do provedor e não substitui um backup externo. O ensaio de restauração usa somente um objeto descartável. As rotas `/history/*` são privadas e não são encaminhadas pelas Functions do site. O monitor autenticado apresenta progresso sem expor o bookmark.
+
+Para conter um problema, pausar o plano e manter o leitor compatível. Depois da primeira escrita comprimida, **não publicar código antigo que só lê JSON**: reverter comportamento preservando `packs.js` e os leitores `decodePack`. Restaurar PITR substitui o estado completo e exige autorização própria; nunca executar restauração em produção para testar.
 
 ## Primeira migração, explícita e retomável
 

@@ -2,6 +2,8 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { DurableObject } from 'cloudflare:workers';
 import { classes, clean, digits, phonetic, collision, compatible, tokens, indexTerms, searchRecord, rank, splitPack, dispatchRule, addDays } from './domain.js';
 import { latestEdition, downloadEdition } from './rpi.js';
+import { encodePack, decodePack } from './packs.js';
+import { coverage, historyAdmission, publicHistory, tomorrowUtc, HISTORY_INTERVAL_MS } from './history.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
@@ -40,32 +42,40 @@ export class InpiCatalog extends DurableObject {
     super(ctx, env);
     this.ctx = ctx; this.env = env; this.sql = ctx.storage.sql; this.busy = false;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS packs (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL UNIQUE, count INTEGER NOT NULL, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS packs (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL UNIQUE, count INTEGER NOT NULL, payload TEXT NOT NULL, last_rpis TEXT);
       CREATE VIRTUAL TABLE IF NOT EXISTS pack_fts USING fts5(terms, tokenize='unicode61 remove_diacritics 2');`);
+    if (!this.sql.exec('PRAGMA table_info(packs)').toArray().some(c => c.name === 'last_rpis')) this.sql.exec('ALTER TABLE packs ADD COLUMN last_rpis TEXT');
   }
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
-  write(sql, ...args) { const cursor = this.sql.exec(sql, ...args); const rows = cursor.toArray(); this.written += cursor.rowsWritten; return rows; }
+  write(sql, ...args) {
+    const cursor = this.sql.exec(sql, ...args), rows = cursor.toArray(); this.written += cursor.rowsWritten;
+    if (this.written > this.maxWrites) throw new RequestError('Edição excede a reserva de gravações; transação cancelada.', 503);
+    if (this.storageCeiling && this.sql.databaseSize >= this.storageCeiling) throw new RequestError('Margem de armazenamento gratuito atingida; transação cancelada.', 507);
+    return rows;
+  }
   setMeta(key, value) { this.write('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value)); }
-  mutate(fn) {
+  mutate(fn, { reserve = 0, budgetCredit = 0, maxRows = Infinity, storageCeiling = 0 } = {}) {
     const day = new Date().toISOString().slice(0, 10), stored = this.meta('writeBudget', {});
-    const used = stored.day === day ? stored.rows : 0;
-    if (used >= WRITE_BUDGET) throw new RequestError('Franquia de atualização reservada atingida; retomar no próximo dia UTC.', 429);
-    this.written = 0;
+    const used = Math.max(0, (stored.day === day ? stored.rows : 0) - budgetCredit);
+    const known = stored.day === day ? stored.nativeRowsKnown ?? stored.rows : 0;
+    if (used + reserve >= WRITE_BUDGET) throw new RequestError('Franquia de atualização reservada atingida; retomar no próximo dia UTC.', 429);
+    this.written = 0; this.maxWrites = maxRows; this.storageCeiling = storageCeiling;
     const result = this.ctx.storage.transactionSync(() => {
       const value = fn();
-      this.setMeta('writeBudget', { day, rows: used + this.written + 1 });
+      this.setMeta('writeBudget', { day, rows: used + this.written + 1 + reserve, nativeRowsKnown: known + this.written + 1 });
       return value;
     });
-    return { ...result, rowsWritten: this.written, dailyRowsWritten: used + this.written };
+    return { ...result, rowsWritten: this.written, dailyRowsWritten: used + this.written + reserve };
   }
   putPack(prefix, records) {
     if (!/^\d{1,20}$/.test(prefix) || !records.length || records.length > 500 || records.some(r => !/^\d{1,20}$/.test(r.number) || !r.number.startsWith(prefix) || !Array.isArray(r.history))) throw new RequestError('Bloco do índice inválido.');
-    const payload = JSON.stringify(records);
-    if (new TextEncoder().encode(payload).length > 768000) throw new RequestError('Bloco excede o limite seguro.');
+    const payload = encodePack(records), terms = indexTerms(records);
     const previous = this.sql.exec('SELECT id FROM packs WHERE prefix=?', prefix).toArray()[0];
-    if (previous) this.write('DELETE FROM pack_fts WHERE rowid=?', previous.id);
-    const id = this.write('INSERT INTO packs(prefix,count,payload) VALUES(?,?,?) ON CONFLICT(prefix) DO UPDATE SET count=excluded.count,payload=excluded.payload RETURNING id', prefix, records.length, payload)[0].id;
-    this.write('INSERT INTO pack_fts(rowid,terms) VALUES(?,?)', id, indexTerms(records));
+    const oldTerms = previous ? this.sql.exec('SELECT terms FROM pack_fts WHERE rowid=?', previous.id).toArray()[0]?.terms : null;
+    const changed = oldTerms !== terms;
+    if (previous && changed) this.write('DELETE FROM pack_fts WHERE rowid=?', previous.id);
+    const id = this.write('INSERT INTO packs(prefix,count,payload,last_rpis) VALUES(?,?,?,?) ON CONFLICT(prefix) DO UPDATE SET count=excluded.count,payload=excluded.payload,last_rpis=excluded.last_rpis RETURNING id', prefix, records.length, payload, JSON.stringify([...new Set(records.map(r => r.last_rpi))]))[0].id;
+    if (changed) this.write('INSERT INTO pack_fts(rowid,terms) VALUES(?,?)', id, terms);
   }
   deletePack(prefix) {
     const row = this.sql.exec('SELECT id FROM packs WHERE prefix=?', prefix).toArray()[0];
@@ -75,10 +85,10 @@ export class InpiCatalog extends DurableObject {
     const prefixes = Array.from({ length: number.length }, (_, i) => number.slice(0, i + 1));
     return prefixes.length ? this.sql.exec(`SELECT id,prefix,payload FROM packs WHERE prefix IN (${prefixes.map(() => '?').join(',')}) LIMIT 1`, ...prefixes).toArray()[0] : null;
   }
-  record(number) { const pack = this.packFor(number); return pack ? JSON.parse(pack.payload).find(r => r.number === number) : null; }
+  record(number) { const pack = this.packFor(number); return pack ? decodePack(pack.payload).find(r => r.number === number) : null; }
   health() {
     const state = this.meta('status', {}), scheduler = this.meta('scheduler', {});
-    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
+    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', coverageRange: state.ready ? coverage(state) : null, history: publicHistory(this.meta('history'), state), storage: { bytes: this.sql.databaseSize, historicalCeilingBytes: 750000000, codec: 'MFZ1+legacy-json' }, scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
   }
   async ensureAlarm(delay = 1800000) {
     if (this.meta('status', {}).ready && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + delay);
@@ -86,13 +96,80 @@ export class InpiCatalog extends DurableObject {
   async alarm() {
     if (this.busy) { await this.ctx.storage.setAlarm(Date.now() + 60000); return; }
     this.busy = true;
-    try { await this.sync(); }
+    try { const result = await this.sync(); if (!result.updated) await this.historyStep(); }
     catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
     finally {
       this.busy = false;
-      const next = Date.now() + 1800000;
+      const plan = this.meta('history'), regular = Date.now() + 1800000;
+      const next = plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
       await this.ctx.storage.setAlarm(next);
       this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
+    }
+  }
+  recoveryBookmark() { return this.ctx.storage.getCurrentBookmark(); }
+  async historyCommand(request, url) {
+    if (url.pathname === '/history/status' && request.method === 'GET') return json({ history: publicHistory(this.meta('history'), this.meta('status')), storageBytes: this.sql.databaseSize, writeBudget: this.meta('writeBudget', {}) });
+    if (url.pathname === '/history/recovery' && request.method === 'GET') return json({ recoveryBookmark: this.meta('history', {}).recoveryBookmark || null });
+    if (request.method !== 'POST' || !['/history/start', '/history/pause', '/history/resume'].includes(url.pathname)) throw new RequestError('Rota não encontrada.', 404);
+    if (this.busy) throw new RequestError('Atualização em andamento.', 409);
+    this.busy = true;
+    try {
+      const state = this.meta('status');
+      if (!state?.ready) throw new RequestError('Catálogo ainda não preparado.', 409);
+      const { value } = await readBody(request);
+      let plan = this.meta('history');
+      if (url.pathname === '/history/start') {
+        let range;
+        try { range = coverage(state, value.from === undefined ? undefined : Number(value.from), value.to === undefined ? undefined : Number(value.to)); }
+        catch { throw new RequestError('Intervalo histórico inválido.'); }
+        if (range.to > Number(state.lastRpi) || range.to - range.from > 520) throw new RequestError('Carga histórica fora do intervalo permitido.');
+        if (plan && (plan.from !== range.from || plan.to !== range.to) && !['completed', 'paused-user'].includes(plan.status)) throw new RequestError('Outra carga histórica está em andamento.', 409);
+        if (plan?.from === range.from && plan?.to === range.to) return json({ history: publicHistory(plan, state) });
+        const bookmark = range.missing.length ? await this.recoveryBookmark() : null;
+        plan = { from: range.from, to: range.to, planned: range.missing.length, initialImported: range.imported, status: range.missing.length ? 'running' : 'completed', recoveryBookmark: bookmark, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString(), lastError: '', failures: 0 };
+      } else {
+        if (!plan) throw new RequestError('Nenhuma carga histórica configurada.', 409);
+        plan = { ...plan, status: url.pathname.endsWith('/pause') ? 'paused-user' : 'running', updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString() };
+      }
+      this.mutate(() => { this.setMeta('history', plan); return {}; });
+      if (plan.status === 'running') await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return json({ history: publicHistory(plan, state), recoveryBookmark: plan.recoveryBookmark }, 202);
+    } finally { this.busy = false; }
+  }
+  async historyStep() {
+    const plan = this.meta('history');
+    if (!plan || ['completed', 'paused-user', 'paused-storage'].includes(plan.status)) return { processed: false };
+    if (Date.parse(plan.nextRunAt || '') > Date.now()) return { processed: false };
+    const range = coverage(this.meta('status'), plan.from, plan.to);
+    const save = (update, options) => this.mutate(() => { this.setMeta('history', { ...plan, ...update, updatedAt: new Date().toISOString() }); return {}; }, options);
+    if (!range.missing.length) { save({ status: 'completed', completedAt: new Date().toISOString(), lastError: '' }); return { processed: false }; }
+    if (plan.inFlightRows) {
+      // Uma interrupção não devolve uma reserva cujo consumo ficou incerto.
+      save({ inFlightRows: 0, status: 'waiting-retry', lastError: 'Tentativa interrompida; orçamento reservado mantido por segurança.', nextRunAt: new Date(Date.now() + 600000).toISOString() });
+      return { processed: false };
+    }
+    const quota = this.meta('writeBudget', {}), rows = quota.day === new Date().toISOString().slice(0, 10) ? quota.rows : 0;
+    const admission = historyAdmission({ rows, lastRows: plan.lastRowsWritten || 0, storageBytes: this.sql.databaseSize });
+    if (!admission.allowed) {
+      save({ status: admission.reason, nextRunAt: admission.reason === 'paused-budget' ? new Date(tomorrowUtc()).toISOString() : null, lastError: '', pauseReason: admission.reason === 'paused-budget' ? 'Reserva diária preservada para o site e as RPIs novas.' : 'Margem de armazenamento gratuito preservada.', estimatedNextRows: admission.estimate });
+      return { processed: false, paused: admission.reason };
+    }
+    const next = range.missing.at(-1);
+    save({ inFlightRows: admission.estimate, attemptedRpi: String(next), lastAttemptAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 600000).toISOString() }, { reserve: admission.estimate });
+    let applying = false;
+    try {
+      const edition = await downloadEdition(next);
+      applying = true;
+      const result = this.applyEdition(edition, { historical: true, budgetCredit: admission.estimate });
+      const remaining = coverage(this.meta('status'), plan.from, plan.to).missing.length;
+      save({ status: remaining ? 'running' : 'completed', inFlightRows: 0, lastImportedRpi: String(next), lastRowsWritten: result.rowsWritten || 0, lastAddedProcesses: result.added || 0, nextRunAt: remaining ? new Date(Date.now() + HISTORY_INTERVAL_MS).toISOString() : null, lastError: '', failures: 0, pauseReason: '', ...(remaining ? {} : { completedAt: new Date().toISOString() }) });
+      return { processed: true, ...result };
+    } catch (error) {
+      const budget = error instanceof RequestError && error.status === 429;
+      const storage = error instanceof RequestError && error.status === 507;
+      const failures = (plan.failures || 0) + 1;
+      save({ status: storage ? 'paused-storage' : budget ? 'paused-budget' : 'waiting-retry', inFlightRows: 0, failures, lastError: budget ? '' : clean(error.message).slice(0, 240), nextRunAt: storage ? null : new Date(budget ? tomorrowUtc() : Date.now() + Math.min(21600000, 600000 * 2 ** Math.min(failures - 1, 5))).toISOString() }, { budgetCredit: !applying || budget ? admission.estimate : 0 });
+      return { processed: false, failed: !budget };
     }
   }
   async bootstrap(request, url) {
@@ -138,7 +215,7 @@ export class InpiCatalog extends DurableObject {
     if (number) {
       const ancestor = this.packFor(number);
       const rows = ancestor ? [ancestor] : this.sql.exec('SELECT payload FROM packs WHERE prefix>=? AND prefix<? ORDER BY prefix LIMIT 200', number, number + ':').toArray();
-      for (const pack of rows) { for (const r of JSON.parse(pack.payload)) if (r.number.startsWith(number) && found.size < limit) found.set(r.number, r); if (found.size >= limit) break; }
+      for (const pack of rows) { for (const r of decodePack(pack.payload)) if (r.number.startsWith(number) && found.size < limit) found.set(r.number, r); if (found.size >= limit) break; }
     }
     const terms = query.split(/\s+/).map(s => s.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(s => s.length >= 2).slice(0, 6), phon = phonetic(query);
     if (terms.length) {
@@ -147,7 +224,7 @@ export class InpiCatalog extends DurableObject {
       let textCount = 0, phonCount = 0;
       for (const { rowid } of ids) {
         const pack = this.sql.exec('SELECT payload FROM packs WHERE id=?', rowid).toArray()[0];
-        for (const r of JSON.parse(pack.payload)) {
+        for (const r of decodePack(pack.payload)) {
           const textMatch = textCount < limit * 3 && tokens(r).some(t => terms.some(q => t.startsWith(q)));
           const phonMatch = phonCount < limit * 2 && phon && (r.phonetic === phon || r.phonetic?.startsWith(phon.slice(0, 5)));
           if (textMatch) textCount++; if (phonMatch) phonCount++;
@@ -174,7 +251,7 @@ export class InpiCatalog extends DurableObject {
     if (brands.length) {
       // Mesma triagem da origem Python: todos os candidatos da edição,
       // inclusive colidências aproximadas que não têm um prefixo em comum.
-      for (const pack of this.sql.exec('SELECT payload FROM packs')) for (const r of JSON.parse(pack.payload)) {
+      for (const pack of this.sql.exec('SELECT payload FROM packs WHERE last_rpis IS NULL OR EXISTS(SELECT 1 FROM json_each(packs.last_rpis) WHERE value=?)', edition.rpi)) for (const r of decodePack(pack.payload)) {
         if (r.last_rpi !== edition.rpi || !r.brand || tracked.has(r.number)) continue;
         for (const p of brands) {
           const result = collision(p.brand, p.classes, r.brand, r.classes);
@@ -187,7 +264,7 @@ export class InpiCatalog extends DurableObject {
     const selected = collisions.slice(0, 50), summary = `Triagem automática da RPI ${edition.rpi} (${edition.publication_date}): ${movements.length} despacho(s) na carteira e ${selected.length} possível(is) colidência(s) na edição. Confira os despachos e prazos no PDF oficial e no pePI antes de protocolar.`;
     return { rpi: edition.rpi, publicationDate: edition.publication_date, sourceSha256: edition.source_sha256, totalProcesses: edition.total_processes, trackedProcesses: tracked.size, matchedProcesses: matched.size, movements, collisions: selected, aiAnalysis: { summary, model: 'deterministic', fallback: true } };
   }
-  applyEdition(edition) {
+  applyEdition(edition, { historical = false, budgetCredit = 0 } = {}) {
     const state = this.meta('status'), existing = state.editions.find(e => e.rpi === edition.rpi);
     if (existing) return { updated: false, rpi: edition.rpi };
     const routes = new Map(this.sql.exec('SELECT prefix,id FROM packs').toArray().map(p => [p.prefix, p.id])), branches = new Set();
@@ -201,17 +278,20 @@ export class InpiCatalog extends DurableObject {
       changed.get(key).push(rec);
     }
     const usage = this.meta('writeBudget', {});
-    if (usage.day === new Date().toISOString().slice(0, 10) && usage.rows > 20000) throw new RequestError('Atualização adiada para preservar a franquia gratuita compartilhada.', 429);
+    const used = Math.max(0, (usage.day === new Date().toISOString().slice(0, 10) ? usage.rows : 0) - budgetCredit);
+    if (used + 10000 > (historical ? 45000 : WRITE_BUDGET)) throw new RequestError('Atualização adiada para preservar a franquia gratuita compartilhada.', 429);
     return this.mutate(() => {
       let added = 0, updatedPacks = 0;
       // Um bloco por vez limita memória; todos são confirmados na mesma
       // transação, junto com o marcador da edição, ou nenhum é alterado.
       for (const [prefix, incoming] of changed) {
-        const pack = routes.has(prefix) ? JSON.parse(this.sql.exec('SELECT payload FROM packs WHERE id=?', routes.get(prefix)).toArray()[0].payload) : [];
+        const pack = routes.has(prefix) ? decodePack(this.sql.exec('SELECT payload FROM packs WHERE id=?', routes.get(prefix)).toArray()[0].payload) : [];
         const byNumber = new Map(pack.map(r => [r.number, r]));
         for (const rec of incoming) {
-          const old = byNumber.get(rec.number) || {}, dispatch = rec.dispatches.at(-1) || {}, brand = rec.brand || old.brand || '';
-          const record = { ...old, number: rec.number, brand, brand_norm: brand.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, ''), phonetic: phonetic(brand), presentation: rec.presentation || old.presentation || '', classes: rec.classes.join(', ') || old.classes || '', holders: rec.holders.join('; ') || old.holders || '', attorney: rec.attorney || old.attorney || '', last_rpi: edition.rpi, last_publication_date: edition.publicationDate, last_dispatch_code: dispatch.code || '', last_dispatch_name: dispatch.name || '', complementary_text: dispatch.complementaryText || '', updated_at: new Date().toISOString(), history: [...(old.history || []), ...rec.dispatches.map(d => ({ rpi: edition.rpi, publication_date: edition.publicationDate, dispatch_code: d.code, dispatch_name: d.name, complementary_text: d.complementaryText }))] };
+          const old = byNumber.get(rec.number) || {}, dispatch = rec.dispatches.at(-1) || {}, newer = Number(edition.rpi) >= Number(old.last_rpi || 0);
+          const field = (name, incoming) => newer ? incoming || old[name] || '' : old[name] || incoming || '';
+          const brand = field('brand', rec.brand);
+          const record = { ...old, number: rec.number, brand, brand_norm: brand.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, ''), phonetic: phonetic(brand), presentation: field('presentation', rec.presentation), classes: field('classes', rec.classes.join(', ')), holders: field('holders', rec.holders.join('; ')), attorney: field('attorney', rec.attorney), last_rpi: newer ? edition.rpi : old.last_rpi, last_publication_date: newer ? edition.publicationDate : old.last_publication_date, last_dispatch_code: newer ? dispatch.code || '' : old.last_dispatch_code, last_dispatch_name: newer ? dispatch.name || '' : old.last_dispatch_name, complementary_text: newer ? dispatch.complementaryText || '' : old.complementary_text, updated_at: new Date().toISOString(), history: [...(old.history || []), ...rec.dispatches.map(d => ({ rpi: edition.rpi, publication_date: edition.publicationDate, dispatch_code: d.code, dispatch_name: d.name, complementary_text: d.complementaryText }))] };
           record.history = [...new Map(record.history.map(h => [JSON.stringify(h), h])).values()];
           if (!byNumber.has(rec.number)) added++;
           byNumber.set(rec.number, record);
@@ -222,9 +302,11 @@ export class InpiCatalog extends DurableObject {
         updatedPacks += groups.length;
       }
       const meta = { rpi: edition.rpi, publication_date: edition.publicationDate, imported_at: new Date().toISOString(), source_sha256: edition.sha256, total_processes: edition.records.length, source_name: `RM${edition.rpi}.xml` };
-      this.setMeta('status', { ...state, lastRpi: edition.rpi, lastPublicationDate: edition.publicationDate, lastSyncedAt: meta.imported_at, totalProcesses: state.totalProcesses + added, editionsCount: state.editionsCount + 1, editions: [meta, ...state.editions] });
+      const advances = Number(edition.rpi) > Number(state.lastRpi || 0);
+      this.setMeta('status', { ...state, lastRpi: advances ? edition.rpi : state.lastRpi, lastPublicationDate: advances ? edition.publicationDate : state.lastPublicationDate, lastSyncedAt: meta.imported_at, totalProcesses: state.totalProcesses + added, editionsCount: state.editionsCount + 1, editions: [meta, ...state.editions].sort((a, b) => Number(b.rpi) - Number(a.rpi)) });
+      if (historical) this.setMeta('history', { ...this.meta('history', {}), inFlightRows: 0 });
       return { updated: true, rpi: edition.rpi, added, updatedPacks };
-    });
+    }, { budgetCredit, maxRows: historical ? 10000 : Infinity, storageCeiling: historical ? 900000000 : 0 });
   }
   async sync() {
     const scheduler = this.meta('scheduler', {}), now = Date.now();
@@ -254,6 +336,7 @@ export class InpiCatalog extends DurableObject {
       const health = this.health();
       if (['/ready', '/health'].includes(url.pathname) && request.method === 'GET') { await this.ensureAlarm(); return json(health, health.ok ? 200 : 503); }
       if (!health.ok) throw new RequestError('Catálogo em preparação.', 503);
+      if (url.pathname.startsWith('/history/')) return await this.historyCommand(request, url);
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
       if (/^\/process\/\d{1,20}$/.test(url.pathname) && request.method === 'GET') {
         const record = this.record(url.pathname.split('/').at(-1)); if (!record) throw new RequestError('Processo não encontrado no índice.', 404);

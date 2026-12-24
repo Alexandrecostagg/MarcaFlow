@@ -8,6 +8,15 @@
   "publicOrigin": false,
   "scheduler": "durable-object-alarm",
   "intervalSeconds": 1800,
+  "history": {
+    "intervalSeconds": 60,
+    "writeCeilingPerDay": 45000,
+    "minimumReservationPerEdition": 10000,
+    "storageAdmissionCeilingBytes": 750000000,
+    "storageTransactionCeilingBytes": 900000000,
+    "order": "missing-editions-descending",
+    "codec": "MFZ1+legacy-json"
+  },
   "smokeNumber": "000568651",
   "costPolicy": "Workers Free only; no paid resource, no plan upgrade, no paid AI; shared Free quotas apply"
 }
