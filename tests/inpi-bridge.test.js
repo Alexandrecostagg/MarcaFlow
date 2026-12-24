@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import bridge from '../workers/inpi-bridge/src/index.js';
-import { inpiBackend } from '../functions/_shared/inpi-backend.js';
+import { inpiBackend, inpiSyncHealthy } from '../functions/_shared/inpi-backend.js';
 import { onRequestGet as readiness } from '../functions/api/inpi-health.js';
 
 const secret = 'synthetic-backend-token-0123456789';
@@ -76,4 +76,18 @@ test('readiness público só informa disponibilidade e edição, sem dados da ca
   assert.equal((await readiness({ env })).status, 503);
   env.INPI_INDEX.fetch = async () => { throw Error('PRIVATE-HOST'); };
   assert.deepEqual(await (await readiness({ env })).json(), { status: 'unavailable', configured: true });
+});
+
+test('readiness detecta falha ou atraso do atualizador mesmo com catálogo preenchido', async () => {
+  const now = Date.now();
+  for (const scheduler of [
+    { enabled: true, lastSuccessAt: new Date(now).toISOString(), lastError: 'falha' },
+    { enabled: true, lastSuccessAt: new Date(now - 7200001).toISOString(), lastError: '' },
+    { enabled: true, lastSuccessAt: '', lastError: '' }
+  ]) {
+    assert.equal(inpiSyncHealthy({ scheduler }, now), false);
+    const env = { INPI_SERVICE_TOKEN: secret, INPI_INDEX: { fetch: async () => Response.json({ ok: true, totalProcesses: 123, lastRpi: '3000', scheduler }) } };
+    assert.equal((await readiness({ env })).status, 503);
+  }
+  assert.equal(inpiSyncHealthy({ scheduler: { enabled: true, lastSuccessAt: new Date(now - 1800000).toISOString(), lastError: '' } }, now), true);
 });

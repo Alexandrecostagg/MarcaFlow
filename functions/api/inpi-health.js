@@ -1,4 +1,4 @@
-import { inpiBackend } from '../_shared/inpi-backend.js';
+import { inpiBackend, inpiSyncHealthy } from '../_shared/inpi-backend.js';
 import { json } from '../_shared/firebase-auth.js';
 
 // Probe público só de disponibilidade; não retorna processos, carteiras ou
@@ -9,7 +9,7 @@ export async function onRequestGet({ env }) {
   try {
     const response = await backend.fetch('/ready', { signal: AbortSignal.timeout(8000) });
     const health = response.ok ? await response.json() : null;
-    if (!health?.ok || !(health.totalProcesses > 0)) throw new Error('Índice não pronto.');
+    if (!health?.ok || !(health.totalProcesses > 0) || !inpiSyncHealthy(health)) throw new Error('Índice ou atualização RPI não prontos.');
     return json({ status: 'ok', configured: true, lastRpi: String(health.lastRpi || ''), coverage: 'imported-editions-only' });
   } catch {
     return json({ status: 'unavailable', configured: true }, 503);
