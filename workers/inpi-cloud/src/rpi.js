@@ -63,8 +63,27 @@ export function rpiParser(expected) {
 
 export async function downloadEdition(number, fetchImpl = fetch) {
   if (!Number.isInteger(number) || number < 1) throw new Error('Edição inválida.');
-  const response = await fetchImpl(`https://revistas.inpi.gov.br/txt/RM${number}.zip`, { redirect: 'manual', signal: AbortSignal.timeout(60000) });
-  if (!response.ok || Number(response.headers.get('content-length')) > MAX_ZIP) throw new Error('Download da RPI indisponível ou acima do limite.');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return await downloadAttempt(number, fetchImpl); }
+    catch (error) {
+      if (!error.retryable || attempt === 1) throw error;
+      // Repete somente transporte/HTTP 5xx, antes de qualquer escrita SQL.
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+}
+class SourceUnavailable extends Error {
+  constructor(message, retryable) { super(message); this.retryable = retryable; }
+}
+async function downloadAttempt(number, fetchImpl) {
+  let response;
+  try { response = await fetchImpl(`https://revistas.inpi.gov.br/txt/RM${number}.zip`, { redirect: 'manual', signal: AbortSignal.timeout(60000) }); }
+  catch { throw new SourceUnavailable('Conexão ao INPI interrompida antes do download.', true); }
+  if (!response.ok || Number(response.headers.get('content-length')) > MAX_ZIP) {
+    await response.body?.cancel().catch(() => {});
+    if (!response.ok) throw new SourceUnavailable(`Download da RPI indisponível (HTTP ${response.status}).`, response.status >= 500 && response.status <= 599);
+    throw new Error('ZIP da RPI acima do limite.');
+  }
   const parser = rpiParser(number), digest = createHash('sha256');
   let zipBytes = 0, xmlBytes = 0, files = 0, complete = false, decoder, initial = new Uint8Array(), failed;
   const unzip = new Unzip(file => {
@@ -94,7 +113,10 @@ export async function downloadEdition(number, fetchImpl = fetch) {
   const reader = response.body.getReader();
   try {
     while (true) {
-      const { done, value } = await reader.read(); if (done) break;
+      let chunk;
+      try { chunk = await reader.read(); }
+      catch { throw new SourceUnavailable(`Conexão ao INPI interrompida após ${zipBytes} bytes.`, true); }
+      const { done, value } = chunk; if (done) break;
       zipBytes += value.length; if (zipBytes > MAX_ZIP) throw new Error('ZIP acima do limite.');
       // Limita o pico de memória da descompressão e do parser SAX.
       for (let i = 0; i < value.length; i += 32768) unzip.push(value.subarray(i, i + 32768), false);
