@@ -124,6 +124,30 @@ test('parser streaming: edição/data, titular, classes, despacho e limites de X
   await assert.rejects(downloadEdition(3000, async () => new Response(zipSync({ 'one.xml': strToU8(xml), 'two.xml': strToU8(xml) }))), /único/);
 });
 
+test('download repete transporte/HTTP 5xx uma vez, sem repetir XML inválido ou HTTP 429', async () => {
+  const zip = zipSync({ 'RM3000.xml': strToU8(sample(3000)) });
+  for (const failure of ['connection', 'stream', 'http']) {
+    let calls = 0;
+    const result = await downloadEdition(3000, async () => {
+      if (++calls === 1) {
+        if (failure === 'connection') throw new TypeError('Network connection lost.');
+        if (failure === 'stream') return new Response(new ReadableStream({ start(controller) { controller.enqueue(zip.slice(0, 80)); controller.error(new Error('Network connection lost.')); } }));
+        return new Response('indisponível', { status: 503 });
+      }
+      return new Response(zip);
+    });
+    assert.equal(result.rpi, '3000'); assert.equal(result.records.length, 1); assert.equal(calls, 2);
+  }
+  for (const status of [429, 404]) {
+    let calls = 0;
+    await assert.rejects(downloadEdition(3000, async () => { calls++; return new Response('indisponível', { status }); }), new RegExp('HTTP ' + status));
+    assert.equal(calls, 1);
+  }
+  let calls = 0;
+  await assert.rejects(downloadEdition(3000, async () => { calls++; return new Response(zipSync({ 'RM3000.xml': strToU8(sample(3001)) })); }), /Edição/);
+  assert.equal(calls, 1);
+});
+
 test('alarme nativo executa sem requisição de usuário e se rearma após falha do portal', async t => {
   const { call } = await create(t, async () => new Response('indisponível', { status: 503 }), true);
   await seed(call, [{ prefix: '900', records: [record('900000001', 'Solar')] }]);
