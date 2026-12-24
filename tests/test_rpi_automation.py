@@ -172,6 +172,15 @@ class AutomationTests(unittest.TestCase):
             origin = plistlib.loads(Path(installed["agents"][0]).read_bytes())
             self.assertTrue(origin["EnvironmentVariables"]["INPI_SERVICE_TOKEN_FILE"].endswith("/inpi-service-token"))
 
+            (project / "ops").mkdir()
+            (project / "ops/inpi-cloud.json").write_text('{"hosting":"cloudflare-sqlite"}')
+            cloud = installer.prepare_install(project, root / "Library", "/usr/bin/python3", "/usr/local/bin/node")
+            self.assertEqual(cloud["mode"], "cloud-monitor")
+            self.assertEqual(len(cloud["agents"]), 1)
+            self.assertIn("production-monitor", cloud["agents"][0])
+            with sqlite3.connect(runtime / "data/inpi-index.db") as conn:
+                self.assertEqual(conn.execute("SELECT value FROM sample").fetchone()[0], "runtime-newer")
+
     def test_origin_reads_private_token_file_and_never_falls_back_when_file_is_invalid(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "token"

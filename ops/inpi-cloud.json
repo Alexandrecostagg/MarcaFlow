@@ -1,0 +1,12 @@
+{
+  "hosting": "cloudflare-sqlite",
+  "worker": "marcaflow-inpi-cloud",
+  "durableObjectClass": "InpiCatalog",
+  "durableObjectName": "catalog-v1",
+  "pagesBinding": "INPI_INDEX",
+  "macRequired": false,
+  "publicOrigin": false,
+  "cron": "17,47 * * * *",
+  "smokeNumber": "000568651",
+  "costPolicy": "Workers Free only; no paid resource, no plan upgrade, no paid AI; shared Free quotas apply"
+}

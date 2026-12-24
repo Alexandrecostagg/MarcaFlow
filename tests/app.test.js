@@ -896,7 +896,10 @@ test('petições geram todos os 6 modelos sem chaves residuais e pré-preenchem 
 test('alertas configuram canais/antecedência, exibem mais de 6 itens e GRUs aparecem na Agenda', t => {
   const previous = structuredClone(store.data);
   t.after(() => { store.setData(previous); store.save(); window.render(); });
-  const daysAhead = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  const daysAhead = days => {
+    const date = new Date(); date.setDate(date.getDate() + days);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
   const processes = Array.from({ length: 8 }, (_, idx) => ({
     id: `al-p${idx}`, clientId: 'al-c1', brand: `MARCA ALERTA ${idx}`, number: `93100000${idx}`,
     classes: '35', internalDeadline: daysAhead(idx), status: 'Em exame', nextAction: `Ação ${idx}`

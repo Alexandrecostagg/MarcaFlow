@@ -6,8 +6,8 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 
 - **Site e API:** Cloudflare Pages, projeto `marcaflow`, [versão pública](https://marcaflow.pages.dev).
 - **Login e banco:** Firebase Authentication e Cloud Firestore, projeto `marcaflow-inpi`.
-- **Monitor RPI:** serviço Python local, índice SQLite FTS5 e vigília a cada 30 minutos. A instalação macOS usa um snapshot no `Library/Application Support/MarcaFlow`, fora de `Documents`.
-- **Conexão do índice ao site:** Pages → binding `INPI_INDEX` → Worker privado `marcaflow-inpi-bridge` → VPC Service → Cloudflare Tunnel → API do Mac em loopback. A origem não tem URL pública; as consultas do site exigem login Firebase e credencial de serviço.
+- **Monitor RPI:** Cron Trigger do Cloudflare a cada 30 minutos e SQLite FTS5 persistente em nuvem. A implementação Python e a cópia local continuam disponíveis para desenvolvimento e retorno.
+- **Índice INPI em nuvem:** Pages → binding `INPI_INDEX` → Worker privado `marcaflow-inpi-cloud` → SQLite persistente do Cloudflare. Consultas e atualização da RPI funcionam sem o Mac; exigem login Firebase e credencial de serviço.
 - **Render:** não há serviço ou configuração do Render identificado neste repositório. Não é necessário migrar o banco para trabalhar neste plano.
 
 ## O que está implementado
@@ -79,7 +79,9 @@ Consulte [GUIDE.md](GUIDE.md) para recuperação, homologação e pendências op
 
 O workflow `MarcaFlow production monitor` agenda verificações a cada 30 minutos, sujeitas aos atrasos do GitHub Actions. Confere os endpoints públicos e, com o token temporário do próprio workflow, os quatro checks de qualidade do commit atual. `npm run monitor:production` executa somente a conferência HTTP, sem credenciais. Não mede readiness do banco nem o sucesso do backup.
 
-No macOS, execute `zsh instalar_agendamento_macos.sh` para instalar o índice/RPI com reinício automático, o monitor HTTP local e, quando provisionado, o túnel privado. A instalação copia o índice existente pela API consistente do SQLite e preserva os dados já instalados em reinstalações. A API escuta somente em `http://127.0.0.1:8080`; confira `scheduler.lastSuccessAt` e `lastError` em `/health`. Relatórios e estado ficam em `~/Library/Application Support/MarcaFlow/rpi/relatorios`; logs, em `~/Library/Logs/MarcaFlow`. Reinstale após atualizar o código. O Mac precisa estar ligado, com a sessão iniciada e conectado para as consultas públicas ao índice funcionarem. [Procedimento RPI e custos](services/inpi-index/README.md).
+O catálogo SQLite persiste em um Durable Object do Cloudflare, dentro do plano Free existente. Um Cron Trigger consulta novas RPIs a cada 30 minutos e importa em sequência, com confirmação atômica por edição. Os processos são agrupados em blocos, preservando registros e despachos individuais, para reduzir gravações. [Arquitetura, limites, implantação e retorno](services/inpi-index/README.md).
+
+No macOS, `zsh instalar_agendamento_macos.sh` instala somente o monitor HTTP complementar e desativa API/vigília/túnel legados quando o modo nuvem está configurado. Preserva banco, carteira e credenciais locais. `--local-index` é uma opção explícita de desenvolvimento/retorno; não é necessária ao site público. A cópia antiga permanece em `~/Library/Application Support/MarcaFlow/rpi/data/inpi-index.db`.
 
 O monitor inclui `/api/inpi-health`, que comprova a autenticação da origem e a prontidão do índice sem expor processos ou informações do Mac. A publicação exige essa verificação além do commit/hash. `node scripts/smoke-inpi-live.mjs --execute` valida uma busca real com uma identidade Firebase sintética temporária, removida ao final; não grava dados de clientes no Firestore.
 

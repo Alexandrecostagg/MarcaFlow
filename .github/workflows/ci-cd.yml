@@ -34,6 +34,8 @@ jobs:
       - run: npm run check
       - name: Validar Worker privado INPI sem publicar
         run: npx wrangler deploy --dry-run --config workers/inpi-bridge/wrangler.toml
+      - name: Validar catálogo INPI em nuvem sem publicar
+        run: npx wrangler deploy --dry-run --config workers/inpi-cloud/wrangler.toml
       - name: Compilar Functions do Pages sem publicar
         run: npx wrangler pages functions build --outdir "$RUNNER_TEMP/marcaflow-functions"
       - run: python3 -m unittest discover -s tests -p 'test_*.py'

@@ -2,8 +2,6 @@
 // consulta somente registros públicos do INPI e remove a identidade ao finalizar.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { firebaseConfig } from '../public/firebase-config.js';
 
@@ -16,14 +14,8 @@ assert.equal(base.protocol, 'https:');
 assert.ok(base.hostname === 'marcaflow.pages.dev' || /^[a-z0-9-]+\.marcaflow\.pages\.dev$/.test(base.hostname), 'Destino fora do projeto MarcaFlow.');
 assert.equal(firebaseConfig.projectId, 'marcaflow-inpi');
 const report = { checkedAt: new Date().toISOString(), base: base.origin };
-const serviceToken = fs.readFileSync(path.join(os.homedir(), 'Library/Application Support/MarcaFlow/rpi/secrets/inpi-service-token'), 'utf8').trim();
-const localResponse = await fetch('http://127.0.0.1:8080/search?number=9&limit=1', { headers: { authorization: `Bearer ${serviceToken}` }, signal: AbortSignal.timeout(10000) });
-assert.equal(localResponse.status, 200);
-const local = await localResponse.json(), number = local.results?.[0]?.number;
+const number = JSON.parse(fs.readFileSync('ops/inpi-cloud.json', 'utf8')).smokeNumber;
 assert.match(number || '', /^\d+$/);
-const wrongSecret = await fetch('http://127.0.0.1:8080/ready', { headers: { authorization: 'Bearer synthetic-invalid-token' }, signal: AbortSignal.timeout(10000) });
-assert.equal(wrongSecret.status, 401);
-report.wrongOriginCredential = wrongSecret.status;
 const publicHealth = await fetch(new URL('/api/inpi-health', base), { redirect: 'error', signal: AbortSignal.timeout(15000) });
 assert.equal(publicHealth.status, 200);
 assert.equal((await publicHealth.json()).status, 'ok');
@@ -57,6 +49,10 @@ try {
   assert.equal(state.configured, true);
   assert.equal(state.ok, true);
   assert.equal(state.authRequired, true);
+  assert.equal(state.hosting, 'cloudflare-sqlite');
+  assert.equal(state.macRequired, false);
+  report.hosting = state.hosting;
+  report.macRequired = state.macRequired;
   report.authenticatedMonitor = monitor.status;
   const analyze = await fetch(new URL('/api/inpi-monitor', base), { method: 'POST', headers, body: JSON.stringify({ processes: [] }), redirect: 'error', signal: AbortSignal.timeout(35000) });
   assert.equal(analyze.status, 200);
