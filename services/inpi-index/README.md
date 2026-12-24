@@ -74,6 +74,14 @@ python3 scripts/export-inpi-cloud.py --db "$HOME/Library/Application Support/Mar
 
 As partes em `data/` são ignoradas pelo Git. Não contêm carteira, clientes ou credenciais. O banco original é preservado; o snapshot temporário é removido ao terminar. A publicação normal atualiza código e preserva o SQLite em nuvem.
 
+## Acompanhamento e aviso de conclusão
+
+`/api/inpi-history` expõe somente contagens agregadas, intervalo, estado e datas validadas. Não retorna processos, clientes, lacunas individuais, segredos, erros internos ou bookmark PITR. Falta de sincronização ou inconsistência gera HTTP 503 e nunca declara conclusão.
+
+O workflow existente `monitor-production.yml` consulta esse resumo a cada 30 minutos em runner Ubuntu padrão, no repositório público. O job tem somente leitura de código e escrita de issues; não recebe credencial Cloudflare, Firebase ou do Mac. O registro configurado em `ops/inpi-history-watch.json` é atualizado com um snapshot verificável. Ao confirmar as 31 RPIs da janela 2890–2920 e zero lacunas, publica um único comentário mencionando o proprietário e fecha a issue. Falha entre comentário e fechamento não duplica o aviso; após fechar, deixa de consultar o catálogo. Não cria artifacts, cache, serviço pago ou Cron Trigger.
+
+Um acompanhamento pessoal em nuvem pode ler essa issue pelo conector GitHub e avisar no ChatGPT, sem arquivos locais ou segredos. Deve exigir o snapshot completo e o fechamento por conclusão, ignorar pausas normais da franquia e se desativar após avisar. A conexão GitHub foi validada antes da configuração; o ID e o resultado da criação do acompanhamento ficam no relatório operacional local, não no código.
+
 ## Mac, desenvolvimento e retorno
 
 `zsh instalar_agendamento_macos.sh` instala somente o monitor público complementar no modo nuvem. Descarrega e desabilita `br.com.marcaflow.monitor-rpi` e `br.com.marcaflow.inpi-tunnel`, preservando banco, carteira, segredos e logs. O monitor salva `~/Library/Application Support/MarcaFlow/rpi/relatorios/production-status.json`. Complementa o monitor do GitHub; não é dependência do site.
