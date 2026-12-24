@@ -78,7 +78,22 @@ export class InpiCatalog extends DurableObject {
   record(number) { const pack = this.packFor(number); return pack ? JSON.parse(pack.payload).find(r => r.number === number) : null; }
   health() {
     const state = this.meta('status', {}), scheduler = this.meta('scheduler', {});
-    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', scheduler: { enabled: true, intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
+    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
+  }
+  async ensureAlarm(delay = 1800000) {
+    if (this.meta('status', {}).ready && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + delay);
+  }
+  async alarm() {
+    if (this.busy) { await this.ctx.storage.setAlarm(Date.now() + 60000); return; }
+    this.busy = true;
+    try { await this.sync(); }
+    catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
+    finally {
+      this.busy = false;
+      const next = Date.now() + 1800000;
+      await this.ctx.storage.setAlarm(next);
+      this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
+    }
   }
   async bootstrap(request, url) {
     if (!['/bootstrap/begin', '/bootstrap/part', '/bootstrap/seal'].includes(url.pathname)) throw new RequestError('Rota não encontrada.', 404);
@@ -110,7 +125,9 @@ export class InpiCatalog extends DurableObject {
     if (manifest.nextPart !== manifest.parts.length) throw new RequestError('Importação incompleta.', 409);
     const actual = this.sql.exec('SELECT SUM(count) AS total,COUNT(*) AS packs FROM packs').toArray()[0];
     if (actual.total !== manifest.status.totalProcesses || actual.packs !== manifest.packs) throw new RequestError('Contagens da importação não conferem.', 409);
-    return this.mutate(() => { this.setMeta('status', { ...manifest.status, ready: true, generation: manifest.generation }); return { ok: true, totalProcesses: actual.total, packs: actual.packs }; });
+    const result = this.mutate(() => { this.setMeta('status', { ...manifest.status, ready: true, generation: manifest.generation }); return { ok: true, totalProcesses: actual.total, packs: actual.packs }; });
+    await this.ensureAlarm(60000);
+    return result;
   }
   search(url) {
     const query = clean(url.searchParams.get('q') || url.searchParams.get('brand')).slice(0, 120), requested = classes(url.searchParams.get('classes'));
@@ -235,7 +252,7 @@ export class InpiCatalog extends DurableObject {
         this.busy = true; try { return json(await this.bootstrap(request, url)); } finally { this.busy = false; }
       }
       const health = this.health();
-      if (['/ready', '/health'].includes(url.pathname) && request.method === 'GET') return json(health, health.ok ? 200 : 503);
+      if (['/ready', '/health'].includes(url.pathname) && request.method === 'GET') { await this.ensureAlarm(); return json(health, health.ok ? 200 : 503); }
       if (!health.ok) throw new RequestError('Catálogo em preparação.', 503);
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
       if (/^\/process\/\d{1,20}$/.test(url.pathname) && request.method === 'GET') {
@@ -244,6 +261,7 @@ export class InpiCatalog extends DurableObject {
       }
       if (url.pathname === '/portfolio/analyze' && request.method === 'POST') return json(this.analyze((await readBody(request)).value));
       if (url.pathname === '/rpi/sync' && request.method === 'POST') {
+        await this.ensureAlarm();
         if (this.busy) throw new RequestError('Atualização em andamento.', 409);
         this.busy = true; try { return json(await this.sync()); } finally { this.busy = false; }
       }
@@ -256,11 +274,5 @@ export default {
   fetch(request, env) {
     if (!authorized(request, env)) return json({ error: 'Autenticação do serviço obrigatória.' }, 401);
     return env.CATALOG.getByName('catalog-v1').fetch(request);
-  },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil((async () => {
-      const response = await env.CATALOG.getByName('catalog-v1').fetch('https://inpi.internal/rpi/sync', { method: 'POST', headers: { authorization: `Bearer ${env.INPI_SERVICE_TOKEN}` } });
-      if (!response.ok) throw new Error(`Sincronização INPI em nuvem: HTTP ${response.status}`);
-    })());
   }
 };

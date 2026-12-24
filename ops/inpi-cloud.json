@@ -6,7 +6,8 @@
   "pagesBinding": "INPI_INDEX",
   "macRequired": false,
   "publicOrigin": false,
-  "cron": "17,47 * * * *",
+  "scheduler": "durable-object-alarm",
+  "intervalSeconds": 1800,
   "smokeNumber": "000568651",
   "costPolicy": "Workers Free only; no paid resource, no plan upgrade, no paid AI; shared Free quotas apply"
 }
