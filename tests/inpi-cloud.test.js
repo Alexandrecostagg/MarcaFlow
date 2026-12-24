@@ -11,12 +11,13 @@ const secret = 'synthetic-cloud-service-token-0123456789';
 const record = (number, brand, overrides = {}) => ({ number, brand, brand_norm: normalize(brand), phonetic: phonetic(brand), classes: '35', holders: 'Titular sintético', attorney: '', presentation: 'Nominativa', last_rpi: '2999', last_publication_date: '2026-12-22', last_dispatch_code: 'IPAS009', last_dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '', history: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_code: 'IPAS009', dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '' }], ...overrides });
 const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero="${number}" data="29/12/2026"><processo numero="900200001"><marca apresentacao="Nominativa"><nome>Solar Café</nome></marca><lista-classe-nice><classe-nice codigo="35"/></lista-classe-nice><titulares><titular nome-razao-social="Titular Oficial"/></titulares><procurador>Procurador Público</procurador><despachos><despacho codigo="IPAS009" nome="Publicação de pedido de registro para oposição"><texto-complementar>Texto oficial</texto-complementar></despacho></despachos></processo></revista>`;
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'cloudflare:workers'] });
+const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
 }
-async function create(t, outboundService) {
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundled.outputFiles[0].text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'], durableObjects: { CATALOG: { className: 'InpiCatalog', useSQLite: true } }, bindings: { INPI_SERVICE_TOKEN: secret }, ...(outboundService ? { outboundService } : {}) }));
+async function create(t, outboundService, fastAlarm = false) {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: (fastAlarm ? alarmBundle : bundled).outputFiles[0].text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'], durableObjects: { CATALOG: { className: fastAlarm ? 'FastCatalog' : 'InpiCatalog', useSQLite: true } }, bindings: { INPI_SERVICE_TOKEN: secret }, ...(outboundService ? { outboundService } : {}) }));
   t.after(() => mf.dispose());
   const call = (route, body, auth = secret) => mf.dispatchFetch('https://private.invalid' + route, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
   return { mf, call };
@@ -105,6 +106,22 @@ test('parser streaming: edição/data, titular, classes, despacho e limites de X
   assert.equal(editionFromPortal('<a href="RM2999.zip">2027</a><a href="RM3000.zip">Atual</a>'), 3000);
   await assert.rejects(downloadEdition(3000, async () => new Response(new Uint8Array([1, 2, 3]))));
   await assert.rejects(downloadEdition(3000, async () => new Response(zipSync({ 'one.xml': strToU8(xml), 'two.xml': strToU8(xml) }))), /único/);
+});
+
+test('alarme nativo executa sem requisição de usuário e se rearma após falha do portal', async t => {
+  const { call } = await create(t, async () => new Response('indisponível', { status: 503 }), true);
+  await seed(call, [{ prefix: '900', records: [record('900000001', 'Solar')] }]);
+  let health;
+  const deadline = Date.now() + 5000;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    health = await (await call('/ready')).json();
+  } while (!health.scheduler.lastAlarmAt && Date.now() < deadline);
+  assert.ok(health.scheduler.lastAlarmAt);
+  assert.equal(health.scheduler.mechanism, 'durable-object-alarm');
+  assert.match(health.scheduler.lastError, /preservada/);
+  assert.ok(Date.parse(health.scheduler.nextAlarmAt) > Date.now() + 29 * 60000);
+  assert.equal(health.lastRpi, '2999');
 });
 
 test('funções de domínio preservam afinidade e fonética; divisão mantém todos os números', () => {

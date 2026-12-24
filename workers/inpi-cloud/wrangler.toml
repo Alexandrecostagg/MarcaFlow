@@ -12,6 +12,3 @@ class_name = "InpiCatalog"
 [[migrations]]
 tag = "v1-sqlite"
 new_sqlite_classes = ["InpiCatalog"]
-
-[triggers]
-crons = ["17,47 * * * *"]

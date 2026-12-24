@@ -6,7 +6,7 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 
 - **Site e API:** Cloudflare Pages, projeto `marcaflow`, [versão pública](https://marcaflow.pages.dev).
 - **Login e banco:** Firebase Authentication e Cloud Firestore, projeto `marcaflow-inpi`.
-- **Monitor RPI:** Cron Trigger do Cloudflare a cada 30 minutos e SQLite FTS5 persistente em nuvem. A implementação Python e a cópia local continuam disponíveis para desenvolvimento e retorno.
+- **Monitor RPI:** Alarme persistente do Cloudflare a cada 30 minutos e SQLite FTS5 persistente em nuvem. A implementação Python e a cópia local continuam disponíveis para desenvolvimento e retorno.
 - **Índice INPI em nuvem:** Pages → binding `INPI_INDEX` → Worker privado `marcaflow-inpi-cloud` → SQLite persistente do Cloudflare. Consultas e atualização da RPI funcionam sem o Mac; exigem login Firebase e credencial de serviço.
 - **Render:** não há serviço ou configuração do Render identificado neste repositório. Não é necessário migrar o banco para trabalhar neste plano.
 
@@ -79,7 +79,7 @@ Consulte [GUIDE.md](GUIDE.md) para recuperação, homologação e pendências op
 
 O workflow `MarcaFlow production monitor` agenda verificações a cada 30 minutos, sujeitas aos atrasos do GitHub Actions. Confere os endpoints públicos e, com o token temporário do próprio workflow, os quatro checks de qualidade do commit atual. `npm run monitor:production` executa somente a conferência HTTP, sem credenciais. Não mede readiness do banco nem o sucesso do backup.
 
-O catálogo SQLite persiste em um Durable Object do Cloudflare, dentro do plano Free existente. Um Cron Trigger consulta novas RPIs a cada 30 minutos e importa em sequência, com confirmação atômica por edição. Os processos são agrupados em blocos, preservando registros e despachos individuais, para reduzir gravações. [Arquitetura, limites, implantação e retorno](services/inpi-index/README.md).
+O catálogo SQLite persiste em um Durable Object do Cloudflare, dentro do plano Free existente. Um alarme persistente consulta novas RPIs a cada 30 minutos e importa em sequência, com confirmação atômica por edição. Os processos são agrupados em blocos, preservando registros e despachos individuais, para reduzir gravações. [Arquitetura, limites, implantação e retorno](services/inpi-index/README.md).
 
 No macOS, `zsh instalar_agendamento_macos.sh` instala somente o monitor HTTP complementar e desativa API/vigília/túnel legados quando o modo nuvem está configurado. Preserva banco, carteira e credenciais locais. `--local-index` é uma opção explícita de desenvolvimento/retorno; não é necessária ao site público. A cópia antiga permanece em `~/Library/Application Support/MarcaFlow/rpi/data/inpi-index.db`.
 

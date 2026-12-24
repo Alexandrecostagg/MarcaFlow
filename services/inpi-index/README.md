@@ -7,7 +7,7 @@ flowchart LR
   U[Usuário com login Firebase] --> P[Pages /api/inpi-search]
   P -->|binding INPI_INDEX| W[Worker privado marcaflow-inpi-cloud]
   W --> D[Durable Object: SQLite persistente]
-  C[Cron Cloudflare a cada 30 minutos] --> W
+  C[Alarme persistente a cada 30 minutos] --> D
   D -->|Download HTTPS| R[Portal oficial RPI]
 ```
 
@@ -21,7 +21,7 @@ SQLite persiste fora da memória e sobrevive a reinícios e novas publicações.
 
 ## Atualização automática
 
-O Cron Trigger `17,47 * * * *` consulta o portal oficial. Importa no máximo uma edição pendente por execução, sem saltar a sequência. Lacunas acima de 52 edições exigem intervenção explícita. ZIP é lido em streaming com limite de 64 MiB; o XML tem limite de 256 MiB, rejeita DTD e valida edição, data, estrutura e encerramento antes de gravar. Cada edição inteira e seu marcador são confirmados na mesma transação. Falha preserva a última edição completa e fica em `scheduler.lastError`.
+O alarme persistente do próprio Durable Object consulta o portal oficial a cada 30 minutos. Não usa os cinco slots de Cron Triggers da conta; nenhum agendamento de outro projeto é alterado. O alarme é rearmado após sucesso ou falha e a readiness recupera um alarme ausente. Importa no máximo uma edição pendente por execução, sem saltar a sequência. Lacunas acima de 52 edições exigem intervenção explícita. ZIP é lido em streaming com limite de 64 MiB; o XML tem limite de 256 MiB, rejeita DTD e valida edição, data, estrutura e encerramento antes de gravar. Cada edição inteira e seu marcador são confirmados na mesma transação. Falha preserva a última edição completa e fica em `scheduler.lastError`.
 
 Não há polling contínuo, servidor contratado ou IA paga. O serviço hiberna quando ocioso. A análise retorna resumo determinístico; prazos e colidências devem ser conferidos nas fontes oficiais. A operação depende das franquias Cloudflare e do portal INPI, sem depender do Mac ou de sessões CLI para tarefas já instaladas.
 
@@ -29,7 +29,7 @@ Não há polling contínuo, servidor contratado ou IA paga. O serviço hiberna q
 
 Somente Workers Free e SQLite-backed Durable Objects Free. Nenhuma assinatura, plano ou recurso pago deve ser ativado para esta integração. A franquia atual inclui 100.000 requisições/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia, 5 GB de armazenamento total e 13.000 GB-s/dia de duração. Conferir também o limite gratuito por objeto. As franquias são compartilhadas com os outros serviços da conta; ao esgotá-las, operações podem falhar até a renovação, sem upgrade automático.
 
-O contador `writeBudget` registra linhas reportadas pelo SQLite. O catálogo interrompe novas cargas ao chegar a 60 mil por dia e adia atualização se já usou mais de 20 mil. É uma margem operacional, não uma medição dos outros projetos ou garantia do máximo de uma transação em andamento. Observar métricas globais antes de cargas grandes. Nenhum limite de CPU pago é configurado.
+O contador `writeBudget` registra linhas reportadas pelo SQLite. O catálogo interrompe novas cargas ao chegar a 60 mil por dia e adia atualização se já usou mais de 20 mil. É uma margem operacional, não uma medição dos outros projetos ou garantia do máximo de uma transação em andamento. Observar métricas globais antes de cargas grandes. Cada reagendamento do alarme acrescenta uma linha gravada, cerca de 48 por dia. Nenhum limite de CPU pago é configurado.
 
 Referências: [preços e franquias](https://developers.cloudflare.com/durable-objects/platform/pricing/), [limites](https://developers.cloudflare.com/durable-objects/platform/limits/), [SQLite e FTS5](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). A produção não usa mais a beta de Workers VPC.
 
