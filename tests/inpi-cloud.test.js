@@ -6,24 +6,30 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { zipSync, strToU8 } from 'fflate';
 import { phonetic, collision, normalize, splitPack } from '../workers/inpi-cloud/src/domain.js';
 import { downloadEdition, rpiParser, editionFromPortal } from '../workers/inpi-cloud/src/rpi.js';
+import { encodePack, decodePack } from '../workers/inpi-cloud/src/packs.js';
+import { coverage, historyAdmission, tomorrowUtc } from '../workers/inpi-cloud/src/history.js';
 
 const secret = 'synthetic-cloud-service-token-0123456789';
 const record = (number, brand, overrides = {}) => ({ number, brand, brand_norm: normalize(brand), phonetic: phonetic(brand), classes: '35', holders: 'Titular sintético', attorney: '', presentation: 'Nominativa', last_rpi: '2999', last_publication_date: '2026-12-22', last_dispatch_code: 'IPAS009', last_dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '', history: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_code: 'IPAS009', dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '' }], ...overrides });
 const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero="${number}" data="29/12/2026"><processo numero="900200001"><marca apresentacao="Nominativa"><nome>Solar Café</nome></marca><lista-classe-nice><classe-nice codigo="35"/></lista-classe-nice><titulares><titular nome-razao-social="Titular Oficial"/></titulares><procurador>Procurador Público</procurador><despachos><despacho codigo="IPAS009" nome="Publicação de pedido de registro para oposição"><texto-complementar>Texto oficial</texto-complementar></despacho></despachos></processo></revista>`;
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'cloudflare:workers'] });
+// PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
 }
 async function create(t, outboundService, fastAlarm = false) {
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: (fastAlarm ? alarmBundle : bundled).outputFiles[0].text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'], durableObjects: { CATALOG: { className: fastAlarm ? 'FastCatalog' : 'InpiCatalog', useSQLite: true } }, bindings: { INPI_SERVICE_TOKEN: secret }, ...(outboundService ? { outboundService } : {}) }));
+  const className = fastAlarm === 'history' ? 'HistoryCatalog' : fastAlarm ? 'FastCatalog' : 'InpiCatalog';
+  const mf = new Miniflare(convertV4MiniflareOptions({ unsafeInspectDurableObjects: true, modules: true, script: (fastAlarm === 'history' ? historyBundle : fastAlarm ? alarmBundle : bundled).outputFiles[0].text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'], durableObjects: { CATALOG: { className, useSQLite: true } }, bindings: { INPI_SERVICE_TOKEN: secret }, ...(outboundService ? { outboundService } : {}) }));
   t.after(() => mf.dispose());
   const call = (route, body, auth = secret) => mf.dispatchFetch('https://private.invalid' + route, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${auth}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
   return { mf, call };
 }
-async function seed(call, groups) {
+async function seed(call, groups, olderEdition) {
   const m = manifest(groups);
+  if (olderEdition) { m.value.status.editions.push({ rpi: String(olderEdition), publication_date: '2026-12-08' }); m.value.status.editionsCount++; }
   assert.equal((await call('/bootstrap/begin', m.value)).status, 200);
   const upload = await call(`/bootstrap/part?generation=${m.value.generation}&part=0`, m.raw);
   assert.equal(upload.status, 200, await upload.clone().text());
@@ -141,4 +147,113 @@ test('funções de domínio preservam afinidade e fonética; divisão mantém to
   const groups = splitPack(records, '900');
   assert.equal(groups.reduce((n, g) => n + g.records.length, 0), records.length);
   assert.ok(groups.every(g => g.records.length <= 500));
+});
+
+test('compressão é reversível, lê JSON legado e rejeita formato/tamanho inválidos', () => {
+  const records = [record('900000001', 'Marca com acentuação — café')];
+  assert.deepEqual(decodePack(encodePack(records)), records);
+  assert.deepEqual(decodePack(JSON.stringify(records)), records);
+  assert.throws(() => decodePack(new Uint8Array(12)), /Formato/);
+  const invalid = new Uint8Array(encodePack(records)); new DataView(invalid.buffer).setUint32(4, 9999999, true);
+  assert.throws(() => decodePack(invalid), /limite/);
+  assert.throws(() => encodePack([{ text: 'a'.repeat(768001) }]), /limite/);
+});
+
+test('cobertura e admissão preservam orçamento, espaço e virada de dia UTC', () => {
+  assert.deepEqual(coverage({ lastRpi: '2999', editions: [{ rpi: '2997' }, { rpi: '2999' }] }).missing, [2998]);
+  assert.throws(() => coverage({}, 3000, 2999), /inválido/);
+  assert.equal(historyAdmission({ rows: 35000 }).reason, 'paused-budget');
+  assert.equal(historyAdmission({ storageBytes: 750000000 }).reason, 'paused-storage');
+  assert.equal(historyAdmission({ rows: 0, lastRows: 8000 }).estimate, 12000);
+  assert.equal(historyAdmission({ rows: 34000 }).allowed, true);
+  assert.equal(new Date(tomorrowUtc(Date.parse('2026-12-31T23:59:59Z'))).toISOString(), '2027-01-01T00:01:00.000Z');
+});
+
+async function historyFixture(t, { corrupt = false, quota } = {}) {
+  let archives = 0;
+  const { call, mf } = await create(t, async request => {
+    if (new URL(request.url).pathname === '/rpi/') return new Response('<a href="RM2999.zip">RPI</a>');
+    archives++;
+    if (corrupt) return new Response(new Uint8Array([1, 2, 3]));
+    const xml = sample(2998).replace('29/12/2026', '15/12/2026');
+    const same = xml.match(/<processo[\s\S]*<\/processo>/)[0].replace('900200001', '900000001').replace('Solar Café', 'Nome antigo').replace('IPAS009', 'ANTIGO');
+    return new Response(zipSync({ 'RM2998.xml': strToU8(xml.replace('</revista>', same + '</revista>')) }));
+  }, 'history');
+  await seed(call, [{ prefix: '900', records: [record('900000001', 'Nome Atual')] }], 2997);
+  const storage = await mf.unsafeGetDurableObjectStorage('', 'HistoryCatalog', { name: 'catalog-v1' });
+  if (quota) await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify(quota), 'writeBudget');
+  return { call, mf, storage, archives: () => archives };
+}
+async function waitForHistory(call, predicate) {
+  let health; const deadline = Date.now() + 6000;
+  do { await new Promise(resolve => setTimeout(resolve, 25)); health = await (await call('/ready')).json(); }
+  while (!predicate(health.history) && Date.now() < deadline);
+  assert.ok(predicate(health.history), JSON.stringify(health.history)); return health;
+}
+
+test('carga histórica por alarme preenche lacuna sem regredir edição, marca ou despacho atual; reativação é idempotente', async t => {
+  const { call, archives } = await historyFixture(t);
+  assert.equal((await call('/history/start', { from: 2997, to: 3000 })).status, 400);
+  assert.equal((await call('/history/start', { from: 'invalid', to: 2999 })).status, 400);
+  const started = await call('/history/start', { from: 2997, to: 2999 }); assert.equal(started.status, 202);
+  assert.equal((await started.json()).recoveryBookmark, 'synthetic-recovery-bookmark');
+  const health = await waitForHistory(call, p => p?.status === 'completed');
+  assert.equal(archives(), 1); assert.equal(health.totalProcesses, 2); assert.equal(health.lastRpi, '2999');
+  assert.equal(health.coverageRange.contiguous, true); assert.equal(health.history.remaining, 0); assert.equal(health.history.completed, 1);
+  assert.equal('recoveryBookmark' in health.history, false); assert.equal(health.history.inFlightRows, 0);
+  assert.equal(health.writeBudget.rows, health.writeBudget.nativeRowsKnown);
+  const proc = await (await call('/process/900000001')).json();
+  assert.equal(proc.brand, 'Nome Atual'); assert.equal(proc.last_rpi, '2999'); assert.equal(proc.last_dispatch_code, 'IPAS009');
+  assert.deepEqual(proc.dispatches.map(d => d.rpi), ['2999', '2998']);
+  const found = await (await call('/search?q=Solar')).json(); assert.equal(found.results[0].number, '900200001');
+  const analysis = await (await call('/portfolio/analyze', { rpi: '2998', processes: [{ number: '900000001', brand: 'Nome Atual' }] })).json();
+  assert.equal(analysis.movements.length, 1); assert.equal(analysis.movements[0].dispatchCode, 'ANTIGO');
+  const restart = await call('/history/start', { from: 2997, to: 2999 }); assert.equal(restart.status, 200);
+  assert.equal((await (await call('/ready')).json()).totalProcesses, 2); assert.equal(archives(), 1);
+});
+
+test('franquia esgotada pausa antes do download e permite retomada após renovação UTC', async t => {
+  const { call, mf, storage, archives } = await historyFixture(t, { quota: { day: new Date().toISOString().slice(0, 10), rows: 39000, nativeRowsKnown: 39000 } });
+  await call('/history/start', { from: 2997, to: 2999 });
+  const paused = await waitForHistory(call, p => p?.status === 'paused-budget');
+  assert.equal(archives(), 0); assert.equal(paused.totalProcesses, 1); assert.equal(paused.history.remaining, 1);
+  assert.equal(Date.parse(paused.history.nextRunAt), tomorrowUtc());
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ day: '2000-01-01', rows: 59000 }), 'writeBudget');
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...paused.history, nextRunAt: new Date(0).toISOString() }), 'history');
+  const ns = await mf.getDurableObjectNamespace('CATALOG'); await ns.get(ns.idFromName('catalog-v1')).historyStep();
+  const done = await (await call('/ready')).json(); assert.equal(done.history.status, 'completed'); assert.equal(archives(), 1); assert.ok(done.writeBudget.rows < 100);
+});
+
+test('arquivo inválido não publica edição parcial e devolve reserva anterior à escrita', async t => {
+  const { call, archives } = await historyFixture(t, { corrupt: true });
+  await call('/history/start', { from: 2997, to: 2999 });
+  const health = await waitForHistory(call, p => p?.status === 'waiting-retry');
+  assert.equal(archives(), 1); assert.equal(health.totalProcesses, 1); assert.equal(health.history.remaining, 1); assert.equal(health.history.inFlightRows, 0);
+  assert.equal(health.writeBudget.rows, health.writeBudget.nativeRowsKnown); assert.ok(health.history.lastError);
+  assert.equal(health.scheduler.lastError, '');
+});
+
+test('reserva incerta após interrupção permanece contabilizada e pausa do operador impede importação', async t => {
+  const { call, mf, storage, archives } = await historyFixture(t);
+  await call('/history/start', { from: 2997, to: 2999 });
+  await call('/history/pause', {});
+  const p = (await (await call('/ready')).json()).history;
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...p, status: 'running', inFlightRows: 10000, nextRunAt: new Date(0).toISOString() }), 'history');
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ day: new Date().toISOString().slice(0, 10), rows: 10100, nativeRowsKnown: 100 }), 'writeBudget');
+  const ns = await mf.getDurableObjectNamespace('CATALOG'); await ns.get(ns.idFromName('catalog-v1')).historyStep();
+  const health = await (await call('/ready')).json();
+  assert.equal(health.history.status, 'waiting-retry'); assert.equal(health.history.inFlightRows, 0); assert.equal(health.writeBudget.rows - health.writeBudget.nativeRowsKnown, 10000); assert.equal(archives(), 0);
+  await call('/history/pause', {}); await ns.get(ns.idFromName('catalog-v1')).historyStep(); assert.equal(archives(), 0);
+});
+
+test('falha de gravação desfaz a edição inteira e conserva reserva de consumo incerto', async t => {
+  const { call, storage } = await historyFixture(t);
+  await storage.exec("CREATE TRIGGER fail_history BEFORE UPDATE ON packs BEGIN SELECT RAISE(ABORT, 'falha de escrita sintética'); END");
+  await call('/history/start', { from: 2997, to: 2999 });
+  const health = await waitForHistory(call, p => p?.status === 'waiting-retry');
+  assert.equal(health.totalProcesses, 1); assert.equal(health.history.remaining, 1);
+  assert.equal(health.writeBudget.rows - health.writeBudget.nativeRowsKnown, 10000);
+  assert.equal((await call('/process/900200001')).status, 404);
+  assert.equal((await (await call('/process/900000001')).json()).dispatches.length, 1);
+  assert.equal((await (await call('/search?q=Atual')).json()).total, 1);
 });
