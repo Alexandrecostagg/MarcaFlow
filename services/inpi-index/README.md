@@ -33,7 +33,7 @@ O probe público e o monitor autenticado acusam falha do atualizador ou ausênci
 
 Somente Workers Free e SQLite-backed Durable Objects Free. Nenhuma assinatura, plano ou recurso pago deve ser ativado para esta integração. A franquia atual inclui 100.000 requisições/dia, 5 milhões de linhas lidas/dia, 100.000 gravadas/dia, 5 GB de armazenamento total e 13.000 GB-s/dia de duração. Conferir também o limite gratuito por objeto. As franquias são compartilhadas com os outros serviços da conta; ao esgotá-las, operações podem falhar até a renovação, sem upgrade automático.
 
-O contador `writeBudget.nativeRowsKnown` registra gravações confirmadas reportadas pelo SQLite; `rows` inclui também reservas cujo consumo ficou incerto após interrupção ou rollback. A carga histórica reserva pelo menos 10 mil linhas antes de baixar cada edição e só inicia se couber no teto de 45 mil/dia. Uma edição histórica que ultrapassa 10 mil gravações tem sua transação cancelada; a reserva permanece contabilizada. Restam margens para atualizações novas e outros projetos. O limite geral do catálogo é 60 mil/dia, e novas edições exigem 10 mil de margem. Estes contadores não medem outros projetos; observar métricas globais antes de ativar cargas grandes.
+O contador `writeBudget.nativeRowsKnown` registra gravações confirmadas reportadas pelo SQLite; `rows` inclui também reservas cujo consumo ficou incerto após interrupção ou rollback. A carga histórica reserva pelo menos 10 mil linhas, com estimativa adaptativa de 1,5 vez o custo da edição anterior, e só inicia se couber no teto de 45 mil/dia. Essa mesma reserva define o limite da transação: não há um segundo teto fixo de 10 mil que cancele edições já admitidas. Se o SQLite reportar custo maior que a reserva, a transação é cancelada, o consumo incerto continua contabilizado pelo maior valor observado e a próxima tentativa exige uma previsão maior, dentro do mesmo teto diário. Restam margens para atualizações novas e outros projetos. O limite geral do catálogo é 60 mil/dia, e novas edições exigem 10 mil de margem. Estes contadores não medem outros projetos; observar métricas globais antes de ativar cargas grandes.
 
 No Free, o teto por objeto é 1 GB e o total da conta é 5 GB. A carga histórica pausa antes de começar se o banco já ocupa 750 MB; se a transação atingir 900 MB, é cancelada integralmente. Ao esgotar o orçamento diário, a rotina retoma após 00:01 UTC, sem forçar reset de contador ou upgrade. Durante a carga, os alarmes ocorrem a cada minuto; em pausa ou sem pendências, a cada 30 minutos. As escritas de controle também são contabilizadas. Nenhum limite de CPU pago é configurado.
 
@@ -73,6 +73,8 @@ python3 scripts/export-inpi-cloud.py --db "$HOME/Library/Application Support/Mar
 7. Desativar API/vigília e túnel do Mac e repetir os probes e o teste autenticado. Esse é o critério de independência local.
 
 As partes em `data/` são ignoradas pelo Git. Não contêm carteira, clientes ou credenciais. O banco original é preservado; o snapshot temporário é removido ao terminar. A publicação normal atualiza código e preserva o SQLite em nuvem.
+
+O diagnóstico autenticado preserva `lastFailure` com edição, horário, reserva, limite e linhas reportadas. A pausa de orçamento não apaga o erro anterior; sucesso limpa o erro ativo e conserva a última falha para auditoria. Atualizações de código não devolvem reservas antigas cujo consumo seja incerto.
 
 ## Acompanhamento e aviso de conclusão
 

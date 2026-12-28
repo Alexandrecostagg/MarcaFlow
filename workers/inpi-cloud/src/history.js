@@ -12,8 +12,8 @@ export function coverage(state, from, to) {
 export function tomorrowUtc(now = Date.now()) {
   const date = new Date(now); date.setUTCHours(24, 1, 0, 0); return date.getTime();
 }
-export function historyAdmission({ rows = 0, lastRows = 0, storageBytes = 0 }) {
-  const estimate = Math.max(10000, Math.ceil(lastRows * 1.5));
+export function historyAdmission({ rows = 0, lastRows = 0, requiredRows = 0, storageBytes = 0 }) {
+  const estimate = Math.max(10000, Math.ceil(lastRows * 1.5), requiredRows);
   if (storageBytes >= HISTORY_STORAGE_CEILING) return { allowed: false, reason: 'paused-storage', estimate };
   if (rows + estimate + 32 > HISTORY_WRITE_CEILING) return { allowed: false, reason: 'paused-budget', estimate };
   return { allowed: true, estimate };

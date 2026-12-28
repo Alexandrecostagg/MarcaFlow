@@ -281,3 +281,37 @@ test('falha de gravação desfaz a edição inteira e conserva reserva de consum
   assert.equal((await (await call('/process/900000001')).json()).dispatches.length, 1);
   assert.equal((await (await call('/search?q=Atual')).json()).total, 1);
 });
+
+async function reservedLoadFixture(t, count) {
+  const f = await historyFixture(t);
+  await f.storage.exec('CREATE TABLE reservation_load(n INTEGER)');
+  const values = JSON.stringify(Array.from({ length: count }, (_, i) => i));
+  await f.storage.exec(`CREATE TRIGGER reservation_load AFTER UPDATE ON packs BEGIN INSERT INTO reservation_load SELECT value FROM json_each('${values}'); END`);
+  await f.call('/history/start', { from: 2997, to: 2999 }); await f.call('/history/pause', {});
+  const h = (await (await f.call('/ready')).json()).history;
+  await f.storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...h, status: 'running', lastRowsWritten: 8000, nextRunAt: new Date(0).toISOString() }), 'history');
+  const ns = await f.mf.getDurableObjectNamespace('CATALOG');
+  return { ...f, step: () => ns.get(ns.idFromName('catalog-v1')).historyStep() };
+}
+test('reserva adaptativa maior que 10 mil também define o limite real da transação', async t => {
+  const { call, step } = await reservedLoadFixture(t, 10500);
+  const result = await step(); assert.equal(result.processed, true);
+  const h = await (await call('/ready')).json();
+  assert.equal(h.history.status, 'completed'); assert.equal(h.history.remaining, 0); assert.equal(h.totalProcesses, 2);
+  assert.ok(h.history.lastRowsWritten > 10000); assert.ok(h.history.lastRowsWritten <= 12000);
+  assert.equal(h.writeBudget.rows, h.writeBudget.nativeRowsKnown); assert.equal(h.history.requiredReservationRows, 0);
+});
+test('limite estourado preserva diagnóstico, contabiliza consumo incerto e amplia só a reserva futura', async t => {
+  const { call, step, storage } = await reservedLoadFixture(t, 13000);
+  await step(); const h = await (await call('/ready')).json();
+  assert.equal(h.history.status, 'waiting-retry'); assert.equal(h.totalProcesses, 1);
+  assert.equal(h.history.lastFailure.code, 'edition-write-limit'); assert.equal(h.history.lastFailure.rowLimit, 12000);
+  assert.ok(h.history.lastFailure.reportedRows > 12000);
+  assert.equal(h.writeBudget.rows - h.writeBudget.nativeRowsKnown, h.history.lastFailure.retainedRows);
+  assert.ok(h.history.requiredReservationRows > h.history.lastFailure.reportedRows);
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...h.history, nextRunAt: new Date(0).toISOString() }), 'history');
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ day: new Date().toISOString().slice(0, 10), rows: 39000, nativeRowsKnown: 39000 }), 'writeBudget');
+  await step(); const paused = await (await call('/ready')).json();
+  assert.equal(paused.history.status, 'paused-budget'); assert.equal(paused.history.lastError, h.history.lastError);
+  assert.deepEqual(paused.history.lastFailure, h.history.lastFailure); assert.equal(paused.history.remaining, 1);
+});

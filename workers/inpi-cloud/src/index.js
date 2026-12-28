@@ -8,7 +8,7 @@ import { coverage, historyAdmission, publicHistory, tomorrowUtc, HISTORY_INTERVA
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
-class RequestError extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
+class RequestError extends Error { constructor(message, status = 400, details = {}) { super(message); this.status = status; Object.assign(this, details); } }
 function authorized(request, env) {
   const expected = env.INPI_SERVICE_TOKEN;
   if (typeof expected !== 'string' || expected.length < 32) return false;
@@ -49,7 +49,7 @@ export class InpiCatalog extends DurableObject {
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
   write(sql, ...args) {
     const cursor = this.sql.exec(sql, ...args), rows = cursor.toArray(); this.written += cursor.rowsWritten;
-    if (this.written > this.maxWrites) throw new RequestError('Edição excede a reserva de gravações; transação cancelada.', 503);
+    if (this.written > this.maxWrites) throw new RequestError('Edição excede a reserva de gravações; transação cancelada.', 503, { code: 'edition-write-limit', reportedRows: this.written, rowLimit: this.maxWrites });
     if (this.storageCeiling && this.sql.databaseSize >= this.storageCeiling) throw new RequestError('Margem de armazenamento gratuito atingida; transação cancelada.', 507);
     return rows;
   }
@@ -145,13 +145,14 @@ export class InpiCatalog extends DurableObject {
     if (!range.missing.length) { save({ status: 'completed', completedAt: new Date().toISOString(), lastError: '' }); return { processed: false }; }
     if (plan.inFlightRows) {
       // Uma interrupção não devolve uma reserva cujo consumo ficou incerto.
-      save({ inFlightRows: 0, status: 'waiting-retry', lastError: 'Tentativa interrompida; orçamento reservado mantido por segurança.', nextRunAt: new Date(Date.now() + 600000).toISOString() });
+      const message = 'Tentativa interrompida; orçamento reservado mantido por segurança.';
+      save({ inFlightRows: 0, status: 'waiting-retry', lastError: message, lastFailure: { at: new Date().toISOString(), rpi: plan.attemptedRpi, code: 'interrupted', message, reservedRows: plan.inFlightRows }, nextRunAt: new Date(Date.now() + 600000).toISOString() });
       return { processed: false };
     }
     const quota = this.meta('writeBudget', {}), rows = quota.day === new Date().toISOString().slice(0, 10) ? quota.rows : 0;
-    const admission = historyAdmission({ rows, lastRows: plan.lastRowsWritten || 0, storageBytes: this.sql.databaseSize });
+    const admission = historyAdmission({ rows, lastRows: plan.lastRowsWritten || 0, requiredRows: plan.requiredReservationRows || 0, storageBytes: this.sql.databaseSize });
     if (!admission.allowed) {
-      save({ status: admission.reason, nextRunAt: admission.reason === 'paused-budget' ? new Date(tomorrowUtc()).toISOString() : null, lastError: '', pauseReason: admission.reason === 'paused-budget' ? 'Reserva diária preservada para o site e as RPIs novas.' : 'Margem de armazenamento gratuito preservada.', estimatedNextRows: admission.estimate });
+      save({ status: admission.reason, nextRunAt: admission.reason === 'paused-budget' ? new Date(tomorrowUtc()).toISOString() : null, pauseReason: admission.reason === 'paused-budget' ? 'Reserva diária preservada para o site e as RPIs novas.' : 'Margem de armazenamento gratuito preservada.', estimatedNextRows: admission.estimate });
       return { processed: false, paused: admission.reason };
     }
     const next = range.missing.at(-1);
@@ -162,13 +163,20 @@ export class InpiCatalog extends DurableObject {
       applying = true;
       const result = this.applyEdition(edition, { historical: true, budgetCredit: admission.estimate });
       const remaining = coverage(this.meta('status'), plan.from, plan.to).missing.length;
-      save({ status: remaining ? 'running' : 'completed', inFlightRows: 0, lastImportedRpi: String(next), lastRowsWritten: result.rowsWritten || 0, lastAddedProcesses: result.added || 0, nextRunAt: remaining ? new Date(Date.now() + HISTORY_INTERVAL_MS).toISOString() : null, lastError: '', failures: 0, pauseReason: '', ...(remaining ? {} : { completedAt: new Date().toISOString() }) });
+      save({ status: remaining ? 'running' : 'completed', inFlightRows: 0, requiredReservationRows: 0, lastImportedRpi: String(next), lastRowsWritten: result.rowsWritten || 0, lastAddedProcesses: result.added || 0, nextRunAt: remaining ? new Date(Date.now() + HISTORY_INTERVAL_MS).toISOString() : null, lastError: '', failures: 0, pauseReason: '', ...(remaining ? {} : { completedAt: new Date().toISOString() }) });
       return { processed: true, ...result };
     } catch (error) {
       const budget = error instanceof RequestError && error.status === 429;
       const storage = error instanceof RequestError && error.status === 507;
       const failures = (plan.failures || 0) + 1;
-      save({ status: storage ? 'paused-storage' : budget ? 'paused-budget' : 'waiting-retry', inFlightRows: 0, failures, lastError: budget ? '' : clean(error.message).slice(0, 240), nextRunAt: storage ? null : new Date(budget ? tomorrowUtc() : Date.now() + Math.min(21600000, 600000 * 2 ** Math.min(failures - 1, 5))).toISOString() }, { budgetCredit: !applying || budget ? admission.estimate : 0 });
+      const message = clean(error.message).slice(0, 240), reportedRows = error.reportedRows || 0;
+      const retainedRows = applying && !budget ? Math.max(admission.estimate, reportedRows) : 0;
+      const requiredRows = error.code === 'edition-write-limit' ? Math.ceil(Math.max(reportedRows, admission.estimate) * 1.5) : plan.requiredReservationRows || 0;
+      save({ status: storage ? 'paused-storage' : budget ? 'paused-budget' : 'waiting-retry', inFlightRows: 0, failures, requiredReservationRows: requiredRows,
+        lastError: budget ? plan.lastError || '' : message,
+        lastFailure: { at: new Date().toISOString(), rpi: String(next), code: error.code || (budget ? 'budget' : storage ? 'storage' : 'edition-error'), message, reservedRows: admission.estimate, retainedRows, reportedRows, rowLimit: error.rowLimit || null },
+        nextRunAt: storage ? null : new Date(budget ? tomorrowUtc() : Date.now() + Math.min(21600000, 600000 * 2 ** Math.min(failures - 1, 5))).toISOString()
+      }, { budgetCredit: !applying || budget ? admission.estimate : 0, reserve: Math.max(0, retainedRows - admission.estimate) });
       return { processed: false, failed: !budget };
     }
   }
@@ -279,7 +287,8 @@ export class InpiCatalog extends DurableObject {
     }
     const usage = this.meta('writeBudget', {});
     const used = Math.max(0, (usage.day === new Date().toISOString().slice(0, 10) ? usage.rows : 0) - budgetCredit);
-    if (used + 10000 > (historical ? 45000 : WRITE_BUDGET)) throw new RequestError('Atualização adiada para preservar a franquia gratuita compartilhada.', 429);
+    const reservation = historical ? Math.max(10000, budgetCredit) : 10000;
+    if (used + reservation + (historical ? 32 : 0) > (historical ? 45000 : WRITE_BUDGET)) throw new RequestError('Atualização adiada para preservar a franquia gratuita compartilhada.', 429);
     return this.mutate(() => {
       let added = 0, updatedPacks = 0;
       // Um bloco por vez limita memória; todos são confirmados na mesma
@@ -306,7 +315,7 @@ export class InpiCatalog extends DurableObject {
       this.setMeta('status', { ...state, lastRpi: advances ? edition.rpi : state.lastRpi, lastPublicationDate: advances ? edition.publicationDate : state.lastPublicationDate, lastSyncedAt: meta.imported_at, totalProcesses: state.totalProcesses + added, editionsCount: state.editionsCount + 1, editions: [meta, ...state.editions].sort((a, b) => Number(b.rpi) - Number(a.rpi)) });
       if (historical) this.setMeta('history', { ...this.meta('history', {}), inFlightRows: 0 });
       return { updated: true, rpi: edition.rpi, added, updatedPacks };
-    }, { budgetCredit, maxRows: historical ? 10000 : Infinity, storageCeiling: historical ? 900000000 : 0 });
+    }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: historical ? 900000000 : 0 });
   }
   async sync() {
     const scheduler = this.meta('scheduler', {}), now = Date.now();
