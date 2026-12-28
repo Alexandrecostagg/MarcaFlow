@@ -54,10 +54,10 @@ export function queueEdition(c, edition, { historical = false, budgetCredit = 0 
   for (const rec of edition.records) {
     let prefix;
     for (let i = 1; i <= rec.number.length; i++) if (routes.has(rec.number.slice(0, i))) { prefix = rec.number.slice(0, i); break; }
-    if (!prefix) { let n = Math.max(1, rec.number.length - 2); while (n < rec.number.length && branches.has(rec.number.slice(0, n))) n++; prefix = rec.number.slice(0, n); }
+    if (!prefix) { let n = Math.min(3, rec.number.length); while (n < rec.number.length && branches.has(rec.number.slice(0, n))) n++; prefix = rec.number.slice(0, n); }
     if (!incoming.has(prefix)) incoming.set(prefix, []); incoming.get(prefix).push(rec);
   }
-  const rows = [...incoming].map(([prefix, records]) => ({ prefix, oldId: routes.get(prefix) ?? null, payload: encodePack(records) }));
+  const rows = [...incoming].flatMap(([prefix, records]) => (routes.has(prefix) ? [{ prefix, records }] : splitPack(records, prefix)).map(g => ({ prefix: g.prefix, oldId: routes.get(g.prefix) ?? null, payload: encodePack(g.records) })));
   const limit = historical ? 45000 : 60000, needed = rows.length + 8;
   if (!available(c, needed, limit, budgetCredit)) throw new RequestError('Preparação aguarda a renovação da franquia.', 429);
   const plan = c.meta('history', {}), job = { rpi: edition.rpi, publicationDate: edition.publicationDate, sha256: edition.sha256, records: edition.records.length,

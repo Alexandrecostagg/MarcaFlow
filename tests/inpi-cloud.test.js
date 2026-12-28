@@ -336,7 +336,7 @@ async function stagedFixture(t) {
   const f = await historyFixture(t);
   await f.call('/history/start', { from: 2997, to: 2999 }); await f.call('/history/pause', {});
   const ns = await f.mf.getDurableObjectNamespace('CATALOG'), stub = ns.get(ns.idFromName('catalog-v1'));
-  const edition = { rpi: '2998', publicationDate: '2026-12-15', sha256: 'synthetic-stage-sha', records: Array.from({ length: 36 }, (_, i) => ({ number: i ? String(910000000 + i * 100) : '900000001', brand: 'Marca Antiga', classes: ['35'], holders: ['Titular antigo'], attorney: '', presentation: 'Nominativa', dispatches: [{ code: 'ANTIGO', name: 'Despacho anterior', complementaryText: '' }] })) };
+  const edition = { rpi: '2998', publicationDate: '2026-12-15', sha256: 'synthetic-stage-sha', records: Array.from({ length: 36 }, (_, i) => ({ number: i ? String(910000000 + i * 1000000) : '900000001', brand: 'Marca Antiga', classes: ['35'], holders: ['Titular antigo'], attorney: '', presentation: 'Nominativa', dispatches: [{ code: 'ANTIGO', name: 'Despacho anterior', complementaryText: '' }] })) };
   const getMeta = key => stub.meta(key);
   const setMeta = async (key, value) => f.storage.exec('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value));
   const step = async () => { const job = await getMeta('editionStage'); await setMeta('editionStage', { ...job, nextRunAt: new Date(0).toISOString() }); return stub.advanceStage(); };
@@ -345,7 +345,7 @@ async function stagedFixture(t) {
 test('lotes duráveis preservam busca e metadados até confirmação atômica; retomada e repetição são seguras', async t => {
   const f = await stagedFixture(t); await f.stub.queueEdition(f.edition, { historical: true });
   let h = await (await f.call('/ready')).json(); assert.equal(h.totalProcesses, 1); assert.equal(h.editionStage.total, 36);
-  await f.step(); assert.equal((await f.getMeta('editionStage')).cursor, 16); assert.equal((await f.call('/process/910000100')).status, 404);
+  await f.step(); assert.equal((await f.getMeta('editionStage')).cursor, 16); assert.equal((await f.call('/process/911000000')).status, 404);
   while ((await f.getMeta('editionStage')).phase !== 'commit') await f.step();
   h = await (await f.call('/ready')).json(); assert.equal(h.totalProcesses, 1); assert.equal(h.history.remaining, 1);
   const result = await f.step(); assert.equal(result.processed, true);
