@@ -4,11 +4,12 @@ import { classes, clean, digits, phonetic, collision, compatible, tokens, indexT
 import { latestEdition, downloadEdition } from './rpi.js';
 import { encodePack, decodePack } from './packs.js';
 import { coverage, historyAdmission, publicHistory, tomorrowUtc, HISTORY_INTERVAL_MS } from './history.js';
+import { RequestError } from './errors.js';
+import { queueEdition, advanceEditionStage, mergeProcess, STAGE_INTERVAL_MS } from './staging.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
-class RequestError extends Error { constructor(message, status = 400, details = {}) { super(message); this.status = status; Object.assign(this, details); } }
 function authorized(request, env) {
   const expected = env.INPI_SERVICE_TOKEN;
   if (typeof expected !== 'string' || expected.length < 32) return false;
@@ -43,6 +44,7 @@ export class InpiCatalog extends DurableObject {
     this.ctx = ctx; this.env = env; this.sql = ctx.storage.sql; this.busy = false;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS packs (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL UNIQUE, count INTEGER NOT NULL, payload TEXT NOT NULL, last_rpis TEXT);
+      CREATE TABLE IF NOT EXISTS edition_stage (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, old_id INTEGER, input BLOB, output BLOB);
       CREATE VIRTUAL TABLE IF NOT EXISTS pack_fts USING fts5(terms, tokenize='unicode61 remove_diacritics 2');`);
     if (!this.sql.exec('PRAGMA table_info(packs)').toArray().some(c => c.name === 'last_rpis')) this.sql.exec('ALTER TABLE packs ADD COLUMN last_rpis TEXT');
   }
@@ -88,7 +90,7 @@ export class InpiCatalog extends DurableObject {
   record(number) { const pack = this.packFor(number); return pack ? decodePack(pack.payload).find(r => r.number === number) : null; }
   health() {
     const state = this.meta('status', {}), scheduler = this.meta('scheduler', {});
-    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', coverageRange: state.ready ? coverage(state) : null, history: publicHistory(this.meta('history'), state), storage: { bytes: this.sql.databaseSize, historicalCeilingBytes: 750000000, codec: 'MFZ1+legacy-json' }, scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
+    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', coverageRange: state.ready ? coverage(state) : null, history: publicHistory(this.meta('history'), state), editionStage: this.meta('editionStage'), storage: { bytes: this.sql.databaseSize, historicalCeilingBytes: 750000000, codec: 'MFZ1+legacy-json' }, scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
   }
   async ensureAlarm(delay = 1800000) {
     if (this.meta('status', {}).ready && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + delay);
@@ -100,8 +102,9 @@ export class InpiCatalog extends DurableObject {
     catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
     finally {
       this.busy = false;
-      const plan = this.meta('history'), regular = Date.now() + 1800000;
-      const next = plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
+      const plan = this.meta('history'), stage = this.meta('editionStage'), regular = Date.now() + 1800000;
+      const activeStage = stage && stage.status !== 'paused-storage' && !(stage.kind === 'history' && plan?.status === 'paused-user');
+      const next = activeStage ? Math.min(regular, Math.max(Date.now() + STAGE_INTERVAL_MS, Date.parse(stage.nextRunAt || '') || regular)) : plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
       await this.ctx.storage.setAlarm(next);
       this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
     }
@@ -132,12 +135,15 @@ export class InpiCatalog extends DurableObject {
         const resuming = url.pathname.endsWith('/resume');
         plan = { ...plan, status: resuming ? 'running' : 'paused-user', ...(resuming ? { failures: 0 } : {}), updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString() };
       }
-      this.mutate(() => { this.setMeta('history', plan); return {}; });
+      this.mutate(() => { this.setMeta('history', plan); const stage = this.meta('editionStage'); if (stage?.kind === 'history' && plan.status === 'running') this.setMeta('editionStage', { ...stage, status: 'running', nextRunAt: plan.nextRunAt }); return {}; });
       if (plan.status === 'running') await this.ctx.storage.setAlarm(Date.now() + 1000);
       return json({ history: publicHistory(plan, state), recoveryBookmark: plan.recoveryBookmark }, 202);
     } finally { this.busy = false; }
   }
+  queueEdition(edition, options) { return queueEdition(this, edition, options); }
+  advanceStage() { return advanceEditionStage(this); }
   async historyStep() {
+    if (this.meta('editionStage')) return this.advanceStage();
     const plan = this.meta('history');
     if (!plan || ['completed', 'paused-user', 'paused-storage'].includes(plan.status)) return { processed: false };
     if (Date.parse(plan.nextRunAt || '') > Date.now()) return { processed: false };
@@ -162,6 +168,7 @@ export class InpiCatalog extends DurableObject {
     try {
       const edition = await downloadEdition(next);
       applying = true;
+      if (edition.records.length > 500) return this.queueEdition(edition, { historical: true, budgetCredit: admission.estimate });
       const result = this.applyEdition(edition, { historical: true, budgetCredit: admission.estimate });
       const remaining = coverage(this.meta('status'), plan.from, plan.to).missing.length;
       save({ status: remaining ? 'running' : 'completed', inFlightRows: 0, requiredReservationRows: 0, lastImportedRpi: String(next), lastRowsWritten: result.rowsWritten || 0, lastAddedProcesses: result.added || 0, nextRunAt: remaining ? new Date(Date.now() + HISTORY_INTERVAL_MS).toISOString() : null, lastError: '', failures: 0, pauseReason: '', ...(remaining ? {} : { completedAt: new Date().toISOString() }) });
@@ -298,11 +305,7 @@ export class InpiCatalog extends DurableObject {
         const pack = routes.has(prefix) ? decodePack(this.sql.exec('SELECT payload FROM packs WHERE id=?', routes.get(prefix)).toArray()[0].payload) : [];
         const byNumber = new Map(pack.map(r => [r.number, r]));
         for (const rec of incoming) {
-          const old = byNumber.get(rec.number) || {}, dispatch = rec.dispatches.at(-1) || {}, newer = Number(edition.rpi) >= Number(old.last_rpi || 0);
-          const field = (name, incoming) => newer ? incoming || old[name] || '' : old[name] || incoming || '';
-          const brand = field('brand', rec.brand);
-          const record = { ...old, number: rec.number, brand, brand_norm: brand.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, ''), phonetic: phonetic(brand), presentation: field('presentation', rec.presentation), classes: field('classes', rec.classes.join(', ')), holders: field('holders', rec.holders.join('; ')), attorney: field('attorney', rec.attorney), last_rpi: newer ? edition.rpi : old.last_rpi, last_publication_date: newer ? edition.publicationDate : old.last_publication_date, last_dispatch_code: newer ? dispatch.code || '' : old.last_dispatch_code, last_dispatch_name: newer ? dispatch.name || '' : old.last_dispatch_name, complementary_text: newer ? dispatch.complementaryText || '' : old.complementary_text, updated_at: new Date().toISOString(), history: [...(old.history || []), ...rec.dispatches.map(d => ({ rpi: edition.rpi, publication_date: edition.publicationDate, dispatch_code: d.code, dispatch_name: d.name, complementary_text: d.complementaryText }))] };
-          record.history = [...new Map(record.history.map(h => [JSON.stringify(h), h])).values()];
+          const record = mergeProcess(byNumber.get(rec.number) || {}, rec, edition);
           if (!byNumber.has(rec.number)) added++;
           byNumber.set(rec.number, record);
         }
@@ -319,6 +322,8 @@ export class InpiCatalog extends DurableObject {
     }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: historical ? 900000000 : 0 });
   }
   async sync() {
+    // A edição em preparação precisa de alarmes curtos, inclusive após reinício.
+    if (this.meta('editionStage')) return { updated: false, staged: true };
     const scheduler = this.meta('scheduler', {}), now = Date.now();
     if (scheduler.lastSuccessAt && now - Date.parse(scheduler.lastSuccessAt) < 25 * 60000) return { updated: false, throttled: true, ...this.health() };
     try {
@@ -326,7 +331,7 @@ export class InpiCatalog extends DurableObject {
       if (latest < previous || latest - previous > 52) throw new RequestError('Sequência da RPI inválida; índice preservado.', 502);
       const imported = [];
       // Uma edição por execução mantém o uso limitado e retoma sem saltos.
-      if (latest > previous) imported.push(this.applyEdition(await downloadEdition(previous + 1)));
+      if (latest > previous) { const edition = await downloadEdition(previous + 1); imported.push(edition.records.length > 500 ? this.queueEdition(edition) : this.applyEdition(edition)); }
       this.mutate(() => { this.setMeta('scheduler', { lastCheckAt: new Date().toISOString(), lastSuccessAt: new Date().toISOString(), lastError: '', pendingEditions: Math.max(0, latest - Number(this.meta('status').lastRpi)) }); return {}; });
       return { updated: Boolean(imported.length), imported, ...this.health() };
     } catch (error) {
