@@ -129,7 +129,8 @@ export class InpiCatalog extends DurableObject {
         plan = { from: range.from, to: range.to, planned: range.missing.length, initialImported: range.imported, status: range.missing.length ? 'running' : 'completed', recoveryBookmark: bookmark, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString(), lastError: '', failures: 0 };
       } else {
         if (!plan) throw new RequestError('Nenhuma carga histórica configurada.', 409);
-        plan = { ...plan, status: url.pathname.endsWith('/pause') ? 'paused-user' : 'running', updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString() };
+        const resuming = url.pathname.endsWith('/resume');
+        plan = { ...plan, status: resuming ? 'running' : 'paused-user', ...(resuming ? { failures: 0 } : {}), updatedAt: new Date().toISOString(), nextRunAt: new Date(Date.now() + 1000).toISOString() };
       }
       this.mutate(() => { this.setMeta('history', plan); return {}; });
       if (plan.status === 'running') await this.ctx.storage.setAlarm(Date.now() + 1000);

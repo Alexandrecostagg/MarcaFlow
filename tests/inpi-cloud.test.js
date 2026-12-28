@@ -315,3 +315,15 @@ test('limite estourado preserva diagnóstico, contabiliza consumo incerto e ampl
   assert.equal(paused.history.status, 'paused-budget'); assert.equal(paused.history.lastError, h.history.lastError);
   assert.deepEqual(paused.history.lastFailure, h.history.lastFailure); assert.equal(paused.history.remaining, 1);
 });
+test('retomada explícita renova apenas o backoff, preservando o orçamento e o diagnóstico', async t => {
+  const { call, storage, archives } = await historyFixture(t);
+  await call('/history/start', { from: 2997, to: 2999 }); await call('/history/pause', {});
+  const h = (await (await call('/ready')).json()).history, failure = { code: 'edition-write-limit', message: 'falha anterior' };
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...h, failures: 7, lastError: 'falha anterior', lastFailure: failure }), 'history');
+  await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ day: new Date().toISOString().slice(0, 10), rows: 39000, nativeRowsKnown: 100 }), 'writeBudget');
+  await call('/history/resume', {});
+  const paused = await waitForHistory(call, p => p?.status === 'paused-budget');
+  assert.equal(paused.history.failures, 0); assert.deepEqual(paused.history.lastFailure, failure);
+  assert.equal(paused.history.lastError, 'falha anterior'); assert.equal(archives(), 0);
+  assert.ok(paused.writeBudget.rows >= 39000); assert.equal(paused.writeBudget.rows - paused.writeBudget.nativeRowsKnown, 38900);
+});
