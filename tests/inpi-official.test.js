@@ -72,6 +72,7 @@ test('as artes só vêm de fichas oficiais, com tamanho limitado e sem expor a s
   await reportImages(fake,r,async(url,opts)=>{
     calls++;
     if(calls===1)return new Response('ok',{headers:{'set-cookie':'sid=temporary; Path=/'}});
+    assert.equal(opts.redirect,'manual');
     assert.equal(opts.headers.cookie,'sid=temporary');
     assert.match(url,/LogoMarcasServletController.*codProcesso=1$/);
     return new Response('<html>indisponível</html>',{headers:{'content-type':'image/jpeg'}});

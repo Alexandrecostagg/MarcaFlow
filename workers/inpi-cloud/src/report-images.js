@@ -16,7 +16,7 @@ function code(p){
 async function jpeg(id,session,fetchImpl){
   const cookie=Object.entries(session.cookies||{}).map(([k,v])=>k+'='+v).join('; ');
   const res=await fetchImpl(INPI_ORIGIN+'/pePI/servlet/LogoMarcasServletController?Action=image&codProcesso='+id,
-    {headers:{cookie},redirect:'error',signal:AbortSignal.timeout(4000)});
+    {headers:{cookie},redirect:'manual',signal:AbortSignal.timeout(4000)});
   if(!res.ok||!/^image\/jpe?g(?:;|$)/i.test(res.headers.get('content-type')||'')||Number(res.headers.get('content-length'))>MAX_IMAGE){
     await res.body?.cancel();return null;
   }
@@ -29,8 +29,10 @@ async function jpeg(id,session,fetchImpl){
     }
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
   const data=Buffer.concat(chunks);
-  if(size<16||data.readUInt16BE(0)!==0xffd8||data.readUInt16BE(size-2)!==0xffd9)return null;
-  return data.toString('base64');
+  // Alguns arquivos históricos têm bytes extras depois do marcador final do JPEG.
+  const end=data.lastIndexOf(Buffer.from([0xff,0xd9]));
+  if(end<14||data.readUInt16BE(0)!==0xffd8)return null;
+  return data.subarray(0,end+2).toString('base64');
 }
 export async function reportImages(c,report,fetchImpl=fetch){
   const candidates=new Map();
