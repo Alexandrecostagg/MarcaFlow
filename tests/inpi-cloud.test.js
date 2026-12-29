@@ -18,7 +18,7 @@ const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero=
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 // PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
-const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; import {advanceLookup} from './workers/inpi-cloud/src/owner-lookup.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} async wakeOwnerLookup(){} advanceLookupForTest(){this.sql.exec(\"UPDATE owner_queries SET next_run_at='2000-01-01T00:00:00.000Z'\");return advanceLookup(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; import {advanceLookup} from './workers/inpi-cloud/src/owner-lookup.js'; import {advanceReport} from './workers/inpi-cloud/src/report-jobs.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} async wakeOwnerLookup(){} reportForTest(){this.sql.exec('UPDATE comparison_jobs SET due=0');return advanceReport(this);} advanceLookupForTest(){this.sql.exec(\"UPDATE owner_queries SET next_run_at='2000-01-01T00:00:00.000Z'\");return advanceLookup(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
@@ -61,6 +61,24 @@ test('descoberta geral sem cadastro prévio: fluxo oficial, nomes antigos, pagin
   const after=await(await call('/ready')).json();assert.equal(after.totalProcesses,before.totalProcesses);assert.equal(after.editionsCount,before.editionsCount);assert.equal(after.editionStage,before.editionStage);
   const b=JSON.parse(await stub.metaForTest('ownerLookupBudget'));await call('/owners/lookup',{cnpj:profileDocument});assert.deepEqual(JSON.parse(await stub.metaForTest('ownerLookupBudget')),b);assert.equal(detailCalls,3);
   const comparison=await(await call('/owners/compare',{documents:[profileDocument,'11222333000181'],focus:'MARCA SINTETICA'})).json();assert.equal(comparison.aiUsed,false);assert.equal(comparison.companies[0].results.length,3);assert.ok(comparison.limitations.some(s=>s.includes('parcial')));
+  const request={uid:'account-A',action:'generate',documents:[profileDocument,'11222333000181','11444777000161'],focus:'MARCA'};
+  assert.equal((await call('/owners/report',request)).status,202);
+  assert.equal((await call('/owners/report',{uid:'account-B',action:'latest'})).status,404);
+  await stub.profileSqlForTest("UPDATE comparison_jobs SET expires=?",Date.now()+86400000-16*60000);
+  await stub.reportForTest();
+  const latest={uid:request.uid,action:'latest'};
+  const resultPdf=await call('/owners/report',latest);
+  assert.equal(resultPdf.status,200,await resultPdf.clone().text());
+  const ready=await resultPdf.json();
+  assert.equal(ready.pairs.length,3);assert.equal(ready.companies.length,3);
+  assert.ok(ready.limitations.some(s=>s.includes('parcial')));
+  assert.equal(Buffer.from(ready.pdf,'base64').subarray(0,5).toString(),'%PDF-');
+  assert.equal((await call('/owners/report',{...latest,uid:'account-B'})).status,404);
+  await stub.profileSqlForTest('UPDATE comparison_jobs SET expires=0');
+  assert.equal((await call('/owners/report',latest)).status,404);
+  await stub.reportForTest();
+  assert.equal(JSON.parse(await stub.profileSqlForTest('SELECT COUNT(*) n FROM comparison_jobs')).rows[0].n,0);
+
 });
 
 test('descoberta não transforma fonte indisponível em ausência e respeita a pausa gratuita sem perder registros',async t=>{

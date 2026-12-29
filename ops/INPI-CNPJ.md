@@ -28,20 +28,34 @@ indicada; não é certidão de todos os direitos, nem abrange processos sigiloso
 patentes ou decisões judiciais. Matriz e filiais são consultadas pelo CNPJ
 informado, sem atribuição automática de direitos entre documentos distintos.
 
-Na mesma página, **Comparar duas empresas** recebe dois CNPJs, termo de marca
-opcional e contexto fornecido pelo usuário. O relatório é produzido no Worker,
-sem IA, usa até 120 processos por empresa e sinaliza a truncagem. Compara nomes
-e classes de forma explicativa, sem concluir infração. Até três números citados
-nos despachos podem ter sua ficha oficial confirmada e armazenada, sem
-inventar seu CNPJ ou atribuí-los às empresas comparadas. A exportação HTML
-contém fontes, datas, cobertura e limitações; pode ser impressa pelo navegador.
-Não há envio de notificações jurídicas, compartilhamento com terceiros ou
-mudança de plano como parte dessa operação.
+Em **Busca de marcas → Comparar empresas**, informe de 2 a 6 CNPJs distintos.
+Use **Adicionar empresa** para incluir mais titulares. A marca e o contexto são
+opcionais. Uma marca restringe as fichas detalhadas e os pares de nomes analisados.
+O resumo ainda indica pedidos pendentes fora do foco. O relatório separa os atos
+de transferência, indeferimentos com referências internas ou externas e
+aproximações históricas e atuais. Não infere licença, grupo societário ou infração.
 
-`POST /api/inpi-compare` exige Firebase JWT e encaminha somente documentos,
-termo e contexto limitado ao binding privado. O GET de busca continua somente
-leitura; descoberta é iniciada por POST. Consulta e relatório não gravam dados
-da carteira no Firestore. Os registros históricos e backups são preservados.
+A interface envia uma solicitação autenticada a `POST /api/inpi-compare` com
+`action: generate`. O Worker usa o alarme já existente para montar PDF e HTML
+mesmo sem navegador aberto. **Abrir último relatório** usa `action: latest` com
+o UID da autenticação Firebase, nunca com dados de identidade do corpo.
+O último resultado de cada conta é privado por 24 horas e substituído no novo
+pedido. O alarme remove registros expirados. Até 20 relatórios por dia no serviço,
+além da franquia compartilhada de descoberta. Se a consulta ainda estiver
+incompleta após 15 minutos ou faltar margem de escrita, o relatório indica
+cobertura parcial. A coleta continua e o usuário pode gerar nova versão.
+Sem action, a API mantém a comparação imediata dos dados disponíveis.
+
+São até 120 processos por CNPJ e 100 exemplos distribuídos pelos pares. Até
+três fichas de referências externas, duas especificações nacionais ausentes
+em cache antigo e dez artes JPEG oficiais são consultadas dentro da margem
+de 500 etapas diárias. Limites de 256 kB por imagem e 900 mil caracteres
+base64 no total. A imagem fica incorporada ao PDF e ao HTML quando disponível.
+O leitor compara os elementos visuais. Não há reconhecimento automático de
+logotipos, consulta de contratos, pesquisa societária nem processamento por IA.
+O PDF usa fonte de 14,5 pontos no texto e pode resumir inventários extensos.
+Se a saída compactada exceder 1,75 MB, o serviço pede um recorte menor.
+Não há escrita na carteira, envio externo do relatório nem alteração dos backups.
 
 ## Perfis complementares anteriores
 

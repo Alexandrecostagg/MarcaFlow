@@ -32,3 +32,50 @@ test('comparação não atribui registro de terceiro ao fabricante e exporta rel
   assert.equal(report.matches.length,0);assert.equal(report.citedProcesses[0].process.holders,'TERCEIRO');assert.match(report.conclusions[1],/fabricante/);assert.equal(report.aiUsed,false);
   report.userContext='<script>instrução externa</script>';const html=comparisonDocument(report);assert.equal(html.includes('<script>'),false);assert.match(html,/&lt;script&gt;/);assert.match(html,/não é atribuído automaticamente/);
 });
+
+test('comparação percorre os 15 pares, separa atos de terceiros e distingue coincidência histórica',()=>{
+  const companies=Array.from({length:6},(_,i)=>({
+    document:String(i),statusCounts:{},sourceQueryCompleted:true,
+    results:[{...officialRecords[0],number:String(900000001+i),brand:i<3?'NOME '+i:'SINAL',holders:'EMPRESA '+i,officialConfirmed:true,status:i===4?'Registro extinto':'Registro de marca em vigor',
+      timeline:i===3?[{dispatch_name:'Indeferimento do pedido',complementary_text:'Processo 900000006'}]:i===5?[{dispatch_code:'565',complementary_text:'CED. - EMPRESA 4'}]:[]}]
+  }));
+  const r=explainComparison(companies,'SÍNAL');
+  assert.equal(r.pairs.length,15);assert.equal(r.matches.length,3);
+  assert.equal(r.pairs.find(p=>p.leftCompany===3&&p.rightCompany===5).active,1);
+  assert.equal(r.pairs.at(-1).historicalCount,1);
+  assert.equal(r.citedProcesses.length,0);
+  assert.deepEqual(r.administrativeLinks[0].referencedNumbers,['900000006']);
+  assert.deepEqual(r.transfers[0].related,[4]);
+  const html=comparisonDocument(r);
+  assert.match(html,/Anterioridade 900000006/);assert.match(html,/EMPRESA 5/);
+});
+test('corresponsáveis pelo mesmo processo não colidem e o limite de exemplos não omite pares',()=>{
+  const c=(offset,n)=>({sourceQueryCompleted:true,results:Array.from({length:n},(_,i)=>({...officialRecords[0],number:String(900000000+offset+i)}))});
+  const report=explainComparison([c(0,20),c(0,20),c(40,1)]);
+  assert.equal(report.pairs[0].count,380);
+  assert.equal(report.matches.length,100);
+  assert.ok(report.matches.some(m=>m.leftCompany===1&&m.rightCompany===2));
+  assert.match(report.limitations.join(' '),/100 de 420/);
+});
+test('especificação livre e apostila de classe nacional não são convertidas em Nice',()=>{
+  const html=officialDetail().replace(/<table><tr><th>Classe.*?<\/table><\/div><\/td><\/tr><\/table>/,
+    '<table><tr><td>Apostila:</td><td>Ressalva</td></tr><tr><td>Classe Nacional</td><td>Sub-Classe Nacional</td><td>Especificação Livre</td></tr><tr><td>10</td><td>20</td><td>Produto específico</td></tr></table>');
+  const p=parseOfficialProfile(html,{...officialRecords[0],classes:[],legacyClasses:['10 : 20']});
+  assert.equal(p.specification,'Produto específico');assert.equal(p.disclaimer,'Ressalva');assert.deepEqual(p.classes,[]);
+});
+test('as artes só vêm de fichas oficiais, com tamanho limitado e sem expor a sessão',async()=>{
+  const {reportImages}=await import('../workers/inpi-cloud/src/report-images.js');
+  const fake={sql:{databaseSize:1},meta:()=>({}),mutate:fn=>fn(),setMeta(){}};
+  const process={...officialRecords[0],presentation:'Mista',source:{officialConfirmed:true,url:officialRecords[0].url}};
+  const r={companies:[{selected:[process,{...process,number:'123456789',source:{officialConfirmed:true,url:'https://invalid.example/image'}}]}],citedProcesses:[],limitations:[]};
+  let calls=0;
+  await reportImages(fake,r,async(url,opts)=>{
+    calls++;
+    if(calls===1)return new Response('ok',{headers:{'set-cookie':'sid=temporary; Path=/'}});
+    assert.equal(opts.headers.cookie,'sid=temporary');
+    assert.match(url,/LogoMarcasServletController.*codProcesso=1$/);
+    return new Response('<html>indisponível</html>',{headers:{'content-type':'image/jpeg'}});
+  });
+  assert.equal(calls,2);assert.deepEqual(r.images,{});assert.match(r.limitations.join(' '),/0 de 1/);
+  assert.ok(!JSON.stringify(r).includes('temporary'));
+});

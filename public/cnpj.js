@@ -14,3 +14,11 @@ export function normalizeCnpj(value) {
   return document.slice(12) === first + dv(document.slice(0, 12) + first) ? document : '';
 }
 export const formatCnpj = value => String(value || '').replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5');
+
+export const MAX_COMPANIES = 6;
+export function comparisonDocuments(values) {
+  if (!Array.isArray(values) || values.length < 2 || values.length > MAX_COMPANIES) return null;
+  const docs = values.map(v => typeof v === 'string' ? normalizeCnpj(v) : '');
+  return docs.every(Boolean) && new Set(docs).size === docs.length ? docs : null;
+}
+export const comparisonError = `Informe de 2 a ${MAX_COMPANIES} CNPJs válidos e distintos.`;

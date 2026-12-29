@@ -102,8 +102,22 @@ function searchView() {
       <form id="owner-search-form" class="agent-form"><label><span>CNPJ do titular</span><input required name="cnpj" autocomplete="off" maxlength="18" placeholder="00.000.000/0000-00" /></label><button type="submit" class="primary-button">Consultar processos pelo CNPJ</button></form>
       <div id="owner-search-result" aria-live="polite"><p class="subtle">A busca descobre os processos na consulta pública do INPI e mantém o resultado em nuvem, sem cadastro prévio da empresa.</p></div>
     </div></article>
-    <article class="panel" style="margin-top:15px"><div class="panel-header"><div><h3>Comparar duas empresas</h3><p>Relatório de situação, andamento e possíveis aproximações entre marcas</p></div></div><div class="panel-body">
-      <form id="company-comparison-form" class="agent-form"><div class="form-grid"><label><span>CNPJ da primeira empresa</span><input required name="leftCnpj" maxlength="18" /></label><label><span>CNPJ da segunda empresa</span><input required name="rightCnpj" maxlength="18" /></label><label><span>Marca em análise (opcional)</span><input name="focus" maxlength="120" placeholder="Ex.: AURORA" /></label><label><span>Contexto e evidências de uso (opcional)</span><textarea name="context" maxlength="2000" placeholder="Descreva os produtos e o que consta nas embalagens."></textarea></label></div><button type="submit" class="primary-button">Gerar relatório comparativo</button></form>
+    <article class="panel" style="margin-top:15px"><div class="panel-header"><div><h3>Comparar empresas</h3><p>De 2 a 6 CNPJs · relatório com marcas, imagens do INPI e possíveis conflitos</p></div></div><div class="panel-body">
+      <form id="company-comparison-form" class="agent-form">
+        <div class="form-grid" id="company-documents">
+          <label><span>CNPJ da empresa 1</span><input required name="leftCnpj" maxlength="18" autocomplete="off" /></label>
+          <label><span>CNPJ da empresa 2</span><input required name="rightCnpj" maxlength="18" autocomplete="off" /></label>
+        </div>
+        <div class="page-actions">
+          <button type="button" id="add-company" class="secondary-button">+ Adicionar empresa</button>
+          <button type="button" id="remove-company" class="text-button" hidden>Remover última</button>
+        </div>
+        <label><span>Marca em análise (opcional)</span><input name="focus" maxlength="120" placeholder="Em branco, compara o portfólio disponível" /></label>
+        <label><span>Contexto e evidências de uso (opcional)</span><textarea name="context" maxlength="2000" placeholder="Descreva os produtos e o que consta nas embalagens."></textarea></label>
+        <p class="subtle">O último relatório desta conta fica disponível por 24 horas e é substituído ao gerar outro. Você pode fechar a página durante a coleta.</p>
+        <div class="page-actions"><button type="submit" class="primary-button">Gerar relatório comparativo</button>
+          <button type="button" id="latest-company-report" class="secondary-button">Abrir último relatório</button></div>
+      </form>
       <div id="company-comparison-result" aria-live="polite"></div>
     </div></article>
     <section class="diagnosis-grid" style="margin-top:15px">

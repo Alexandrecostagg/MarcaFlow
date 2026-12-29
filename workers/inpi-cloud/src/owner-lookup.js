@@ -10,11 +10,11 @@ export function lookupSchema(sql) {
     CREATE INDEX IF NOT EXISTS owner_query_due ON owner_queries(next_run_at,document);
     CREATE TABLE IF NOT EXISTS owner_process_links(document TEXT NOT NULL,number TEXT NOT NULL,owner TEXT NOT NULL,query_id TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(document,number));`);
 }
-function budget(c) {
+export function budget(c) {
   const day = iso(Date.now()).slice(0,10), old = c.meta('ownerLookupBudget', {});
   return old.day === day ? old : { day, requests: 0, queries: 0 };
 }
-function writable(c) {
+export function writable(c) {
   const w = c.meta('writeBudget', {});
   return (w.day === iso(Date.now()).slice(0,10) ? w.rows : 0) + 96 < 45000 && c.sql.databaseSize < 750000000;
 }

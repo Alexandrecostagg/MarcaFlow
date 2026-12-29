@@ -1,3 +1,4 @@
+import { reportSchema, reportRequest, nextReportAt, advanceReport } from './report-jobs.js';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { DurableObject } from 'cloudflare:workers';
 import { classes, clean, digits, phonetic, collision, compatible, tokens, indexTerms, searchRecord, rank, splitPack, dispatchRule, addDays } from './domain.js';
@@ -52,6 +53,7 @@ export class InpiCatalog extends DurableObject {
     if (!this.sql.exec('PRAGMA table_info(packs)').toArray().some(c => c.name === 'last_rpis')) this.sql.exec('ALTER TABLE packs ADD COLUMN last_rpis TEXT');
     profileSchema(this.sql);
     lookupSchema(this.sql);
+    reportSchema(this.sql);
   }
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
   write(sql, ...args) {
@@ -114,6 +116,7 @@ export class InpiCatalog extends DurableObject {
       // A prepared edition can advance without downloading the portal again.
       // historyStep still enforces its UTC budget, leases and storage ceilings.
       if (!updated) await this.historyStep();
+      await advanceReport(this);
       const stage = this.meta('editionStage');
       if (!stage || stage.status === 'paused-budget' || stage.status === 'paused-storage' || this.meta('history',{}).status==='paused-user') { if(!await advanceLookup(this))await refreshProfile(this); }
     }
@@ -123,7 +126,7 @@ export class InpiCatalog extends DurableObject {
       const plan = this.meta('history'), stage = this.meta('editionStage'), regular = Date.now() + 1800000;
       const activeStage = stage && stage.status !== 'paused-storage' && !(stage.kind === 'history' && plan?.status === 'paused-user');
       const historyNext = activeStage ? Math.min(regular, Math.max(Date.now() + STAGE_INTERVAL_MS, Date.parse(stage.nextRunAt || '') || regular)) : plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
-      const next = Math.min(historyNext, Math.max(Date.now()+1000,Date.parse(nextLookupAt(this)||'')||regular));
+      const next = Math.min(historyNext, Math.max(Date.now()+1000,nextReportAt(this)||regular), Math.max(Date.now()+1000,Date.parse(nextLookupAt(this)||'')||regular));
       await this.ctx.storage.setAlarm(next);
       this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
     }
@@ -387,6 +390,13 @@ export class InpiCatalog extends DurableObject {
         enqueueLookup(this,value.cnpj);await this.wakeOwnerLookup();
         const query=new URL('https://private.invalid/search');for(const key of['cnpj','after','limit'])if(value[key])query.searchParams.set(key,String(value[key]));
         return json(searchOwner(this,query));
+      }
+      if(url.pathname==='/owners/report'&&request.method==='POST'){
+        const {value}=await readBody(request);
+        try{
+          const report=reportRequest(this,value);
+          return json(report,report.pending?202:report.error?422:200);
+        }finally{if(value.action==='generate')await this.wakeOwnerLookup();}
       }
       if(url.pathname==='/owners/compare'&&request.method==='POST'){
         if(this.busy)throw new RequestError('Atualização em andamento; tente novamente em instantes.',409);
