@@ -27,7 +27,7 @@ O alarme persistente do próprio Durable Object consulta o portal oficial a cada
 
 Não há polling contínuo, servidor contratado ou IA paga. O serviço hiberna quando ocioso. A análise retorna resumo determinístico; prazos e colidências devem ser conferidos nas fontes oficiais. A operação depende das franquias Cloudflare e do portal INPI, sem depender do Mac ou de sessões CLI para tarefas já instaladas.
 
-O probe público e o monitor autenticado acusam falha do atualizador ou ausência de sincronização bem-sucedida nas últimas duas horas. O catálogo preenchido não encobre um alarme interrompido. A consulta à última edição completa permanece disponível enquanto o problema é corrigido.
+O probe público e o monitor autenticado acusam falha do atualizador ou ausência de sincronização bem-sucedida nas últimas duas horas. A presença de uma edição em preparação, inclusive em pausa diária de orçamento, mantém as consultas periódicas ao portal com o mesmo intervalo e registra RPIs novas em `scheduler.pendingEditions`. Outra edição só pode ser aplicada após a confirmação do lote atual. A espera planejada não impede a atualização do monitor; uma falha real do portal continua visível. O catálogo preenchido não encobre um alarme interrompido. A consulta à última edição completa permanece disponível enquanto o problema é corrigido.
 
 ## Custos e limites
 

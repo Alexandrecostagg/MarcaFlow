@@ -8,6 +8,7 @@ import { phonetic, collision, normalize, splitPack } from '../workers/inpi-cloud
 import { downloadEdition, rpiParser, editionFromPortal } from '../workers/inpi-cloud/src/rpi.js';
 import { encodePack, decodePack } from '../workers/inpi-cloud/src/packs.js';
 import { coverage, historyAdmission, tomorrowUtc } from '../workers/inpi-cloud/src/history.js';
+import { inpiSyncHealthy } from '../functions/_shared/inpi-backend.js';
 
 const secret = 'synthetic-cloud-service-token-0123456789';
 const record = (number, brand, overrides = {}) => ({ number, brand, brand_norm: normalize(brand), phonetic: phonetic(brand), classes: '35', holders: 'Titular sintético', attorney: '', presentation: 'Nominativa', last_rpi: '2999', last_publication_date: '2026-12-22', last_dispatch_code: 'IPAS009', last_dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '', history: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_code: 'IPAS009', dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '' }], ...overrides });
@@ -15,7 +16,7 @@ const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero=
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 // PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
-const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
@@ -199,8 +200,9 @@ test('cobertura e admissão preservam orçamento, espaço e virada de dia UTC', 
 
 async function historyFixture(t, { corrupt = false, quota } = {}) {
   let archives = 0;
+  const portal = { latest: 2999, status: 200 };
   const { call, mf } = await create(t, async request => {
-    if (new URL(request.url).pathname === '/rpi/') return new Response('<a href="RM2999.zip">RPI</a>');
+    if (new URL(request.url).pathname === '/rpi/') return new Response(`<a href="RM${portal.latest}.zip">RPI</a>`, { status: portal.status });
     archives++;
     if (corrupt) return new Response(new Uint8Array([1, 2, 3]));
     const xml = sample(2998).replace('29/12/2026', '15/12/2026');
@@ -210,7 +212,7 @@ async function historyFixture(t, { corrupt = false, quota } = {}) {
   await seed(call, [{ prefix: '900', records: [record('900000001', 'Nome Atual')] }], 2997);
   const storage = await mf.unsafeGetDurableObjectStorage('', 'HistoryCatalog', { name: 'catalog-v1' });
   if (quota) await storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify(quota), 'writeBudget');
-  return { call, mf, storage, archives: () => archives };
+  return { call, mf, storage, portal, archives: () => archives };
 }
 async function waitForHistory(call, predicate) {
   let health; const deadline = Date.now() + 6000;
@@ -336,6 +338,7 @@ async function stagedFixture(t) {
   const f = await historyFixture(t);
   await f.call('/history/start', { from: 2997, to: 2999 }); await f.call('/history/pause', {});
   const ns = await f.mf.getDurableObjectNamespace('CATALOG'), stub = ns.get(ns.idFromName('catalog-v1'));
+  await stub.deleteAlarmForTest();
   const edition = { rpi: '2998', publicationDate: '2026-12-15', sha256: 'synthetic-stage-sha', records: Array.from({ length: 36 }, (_, i) => ({ number: i ? String(910000000 + i * 1000000) : '900000001', brand: 'Marca Antiga', classes: ['35'], holders: ['Titular antigo'], attorney: '', presentation: 'Nominativa', dispatches: [{ code: 'ANTIGO', name: 'Despacho anterior', complementaryText: '' }] })) };
   const getMeta = key => stub.meta(key);
   const setMeta = async (key, value) => f.storage.exec('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value));
@@ -402,4 +405,34 @@ test('edição corrente grande também prepara lotes antes de avançar a última
   }
   assert.equal(h.editionStage, null); assert.equal(h.lastRpi, '3000'); assert.equal(h.totalProcesses, 502); assert.equal(h.scheduler.lastError, '');
   assert.equal((await call('/process/900000001')).status, 200); assert.equal((await call('/process/910000000')).status, 200);
+});
+
+test('alarme atualiza monitor durante pausa diária de lote pronto, sem confirmar edição nem devolver reserva', async t => {
+  const f = await stagedFixture(t); await f.stub.queueEdition(f.edition, { historical: true });
+  while ((await f.getMeta('editionStage')).phase !== 'commit') await f.step();
+  const job = { ...await f.getMeta('editionStage'), status: 'paused-budget', nextRunAt: new Date(tomorrowUtc()).toISOString() };
+  await f.setMeta('editionStage', job); await f.setMeta('history', { ...await f.getMeta('history'), status: 'paused-budget', nextRunAt: job.nextRunAt });
+  await f.setMeta('writeBudget', { day: new Date().toISOString().slice(0, 10), rows: 39000, nativeRowsKnown: 38900 });
+  await f.setMeta('scheduler', { lastSuccessAt: new Date(Date.now() - 3 * 3600000).toISOString(), lastError: '' });
+  assert.equal(inpiSyncHealthy(await (await f.call('/ready')).json()), false);
+  await f.stub.runAlarmForTest();
+  const h = await (await f.call('/ready')).json();
+  assert.equal(inpiSyncHealthy(h), true); assert.ok(Date.parse(h.scheduler.nextAlarmAt) > Date.now());
+  assert.deepEqual(h.editionStage, job); assert.equal(h.history.status, 'paused-budget'); assert.equal(h.totalProcesses, 1); assert.equal(h.history.remaining, 1);
+  assert.equal(h.writeBudget.rows - h.writeBudget.nativeRowsKnown, 100); assert.ok(h.writeBudget.rows >= 39000 && h.writeBudget.rows < 39020); assert.equal(f.archives(), 0);
+});
+test('portal continua detectando RPI nova durante preparação sem iniciar edição concorrente', async t => {
+  const f = await stagedFixture(t); await f.stub.queueEdition(f.edition, { historical: true }); await f.step();
+  const job = await f.getMeta('editionStage'); f.portal.latest = 3000;
+  const result = await f.stub.sync(); const h = await (await f.call('/ready')).json();
+  assert.equal(result.updated, false); assert.equal(h.scheduler.pendingEditions, 1); assert.equal(inpiSyncHealthy(h), true);
+  assert.deepEqual(h.editionStage, job); assert.equal(h.lastRpi, '2999'); assert.equal(h.totalProcesses, 1); assert.equal(f.archives(), 0);
+  assert.equal((await (await f.call('/rpi/sync', {})).json()).throttled, true); assert.equal(f.archives(), 0);
+});
+test('falha real do portal durante preparação permanece visível e não altera os lotes', async t => {
+  const f = await stagedFixture(t); await f.stub.queueEdition(f.edition, { historical: true }); const job = await f.getMeta('editionStage');
+  f.portal.status = 503; await assert.rejects(() => f.stub.sync());
+  const failed = await (await f.call('/ready')).json(); assert.equal(inpiSyncHealthy(failed), false); assert.ok(failed.scheduler.lastError); assert.deepEqual(failed.editionStage, job);
+  f.portal.status = 200; await f.stub.sync(); const recovered = await (await f.call('/ready')).json();
+  assert.equal(inpiSyncHealthy(recovered), true); assert.deepEqual(recovered.editionStage, job); assert.equal(f.archives(), 0);
 });

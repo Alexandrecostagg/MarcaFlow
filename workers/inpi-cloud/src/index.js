@@ -322,8 +322,9 @@ export class InpiCatalog extends DurableObject {
     }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: historical ? 900000000 : 0 });
   }
   async sync() {
-    // A edição em preparação precisa de alarmes curtos, inclusive após reinício.
-    if (this.meta('editionStage')) return { updated: false, staged: true };
+    // Mesmo em pausa diária, consultar o portal mantém o estado do monitor atual.
+    // Outra edição só pode ser aplicada depois da confirmação do lote existente.
+    const stage = this.meta('editionStage');
     const scheduler = this.meta('scheduler', {}), now = Date.now();
     if (scheduler.lastSuccessAt && now - Date.parse(scheduler.lastSuccessAt) < 25 * 60000) return { updated: false, throttled: true, ...this.health() };
     try {
@@ -331,7 +332,7 @@ export class InpiCatalog extends DurableObject {
       if (latest < previous || latest - previous > 52) throw new RequestError('Sequência da RPI inválida; índice preservado.', 502);
       const imported = [];
       // Uma edição por execução mantém o uso limitado e retoma sem saltos.
-      if (latest > previous) { const edition = await downloadEdition(previous + 1); imported.push(edition.records.length > 500 ? this.queueEdition(edition) : this.applyEdition(edition)); }
+      if (!stage && latest > previous) { const edition = await downloadEdition(previous + 1); imported.push(edition.records.length > 500 ? this.queueEdition(edition) : this.applyEdition(edition)); }
       this.mutate(() => { this.setMeta('scheduler', { lastCheckAt: new Date().toISOString(), lastSuccessAt: new Date().toISOString(), lastError: '', pendingEditions: Math.max(0, latest - Number(this.meta('status').lastRpi)) }); return {}; });
       return { updated: Boolean(imported.length), imported, ...this.health() };
     } catch (error) {
