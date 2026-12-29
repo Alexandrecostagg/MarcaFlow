@@ -38,4 +38,5 @@ jobs:
       - name: Acompanhar o histórico e avisar uma vez ao concluir
         env:
           GH_TOKEN: ${{ github.token }}
+          INPI_COMPLETION_SEARCH: ${{ secrets.INPI_COMPLETION_SEARCH }}
         run: node scripts/monitor-inpi-history.mjs --execute

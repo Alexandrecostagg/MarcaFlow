@@ -6,5 +6,6 @@
   "from": 2890,
   "to": 2920,
   "expected": 31,
+  "completionValidationId": "a65a066a-5807-49e6-9e54-6dd3927928c6",
   "costPolicy": "Existing public repository, standard Ubuntu runner, no artifacts or cache, Cloudflare Free only"
 }
