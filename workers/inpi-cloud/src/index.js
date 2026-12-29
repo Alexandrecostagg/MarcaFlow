@@ -7,6 +7,8 @@ import { coverage, historyAdmission, publicHistory, tomorrowUtc, HISTORY_INTERVA
 import { RequestError } from './errors.js';
 import { queueEdition, advanceEditionStage, mergeProcess, STAGE_INTERVAL_MS } from './staging.js';
 import { profileSchema, importProfiles, refreshProfile, searchOwner, profileResult } from './profiles.js';
+import { lookupSchema, enqueueLookup, advanceLookup, nextLookupAt } from './owner-lookup.js';
+import { compareCompanies } from './comparison.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
@@ -49,6 +51,7 @@ export class InpiCatalog extends DurableObject {
       CREATE VIRTUAL TABLE IF NOT EXISTS pack_fts USING fts5(terms, tokenize='unicode61 remove_diacritics 2');`);
     if (!this.sql.exec('PRAGMA table_info(packs)').toArray().some(c => c.name === 'last_rpis')) this.sql.exec('ALTER TABLE packs ADD COLUMN last_rpis TEXT');
     profileSchema(this.sql);
+    lookupSchema(this.sql);
   }
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
   write(sql, ...args) {
@@ -97,6 +100,10 @@ export class InpiCatalog extends DurableObject {
   async ensureAlarm(delay = 1800000) {
     if (this.meta('status', {}).ready && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + delay);
   }
+  async wakeOwnerLookup() {
+    const alarm=await this.ctx.storage.getAlarm(),next=Date.now()+1000;
+    if(alarm===null||alarm>next)await this.ctx.storage.setAlarm(next);
+  }
   async alarm() {
     if (this.busy) { await this.ctx.storage.setAlarm(Date.now() + 60000); return; }
     this.busy = true;
@@ -108,14 +115,15 @@ export class InpiCatalog extends DurableObject {
       // historyStep still enforces its UTC budget, leases and storage ceilings.
       if (!updated) await this.historyStep();
       const stage = this.meta('editionStage');
-      if (!stage || stage.status === 'paused-budget' || stage.status === 'paused-storage') await refreshProfile(this);
+      if (!stage || stage.status === 'paused-budget' || stage.status === 'paused-storage' || this.meta('history',{}).status==='paused-user') { if(!await advanceLookup(this))await refreshProfile(this); }
     }
     catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
     finally {
       this.busy = false;
       const plan = this.meta('history'), stage = this.meta('editionStage'), regular = Date.now() + 1800000;
       const activeStage = stage && stage.status !== 'paused-storage' && !(stage.kind === 'history' && plan?.status === 'paused-user');
-      const next = activeStage ? Math.min(regular, Math.max(Date.now() + STAGE_INTERVAL_MS, Date.parse(stage.nextRunAt || '') || regular)) : plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
+      const historyNext = activeStage ? Math.min(regular, Math.max(Date.now() + STAGE_INTERVAL_MS, Date.parse(stage.nextRunAt || '') || regular)) : plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
+      const next = Math.min(historyNext, Math.max(Date.now()+1000,Date.parse(nextLookupAt(this)||'')||regular));
       await this.ctx.storage.setAlarm(next);
       this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
     }
@@ -374,6 +382,18 @@ export class InpiCatalog extends DurableObject {
       if (!health.ok) throw new RequestError('Catálogo em preparação.', 503);
       if (url.pathname.startsWith('/history/')) return await this.historyCommand(request, url);
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
+      if(url.pathname==='/owners/lookup'&&request.method==='POST'){
+        const {value}=await readBody(request);
+        enqueueLookup(this,value.cnpj);await this.wakeOwnerLookup();
+        const query=new URL('https://private.invalid/search');for(const key of['cnpj','after','limit'])if(value[key])query.searchParams.set(key,String(value[key]));
+        return json(searchOwner(this,query));
+      }
+      if(url.pathname==='/owners/compare'&&request.method==='POST'){
+        if(this.busy)throw new RequestError('Atualização em andamento; tente novamente em instantes.',409);
+        this.busy=true;
+        try{return json(await compareCompanies(this,(await readBody(request)).value));}
+        finally{this.busy=false;if(nextLookupAt(this))await this.wakeOwnerLookup();}
+      }
       if (url.pathname === '/profiles/import' && request.method === 'POST') {
         if (this.busy) throw new RequestError('Atualização em andamento.', 409);
         this.busy = true;

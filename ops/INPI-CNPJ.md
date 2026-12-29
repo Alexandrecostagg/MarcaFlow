@@ -1,5 +1,50 @@
 # Consulta por CNPJ
 
+## Descoberta geral e comparação
+
+A busca aceita qualquer CNPJ válido, sem cadastrar previamente empresa ou
+processos. O POST autenticado ao Pages cria ou reaproveita uma consulta
+persistente no mesmo Durable Object. O alarme existente percorre o fluxo
+anônimo público do pePI: pesquisa por CNPJ exato, denominações encontradas,
+paginação e fichas individuais. Nenhum login do INPI, CAPTCHA ou bloqueio é
+contornado; indisponibilidade fica explícita e é repetida com backoff. Uma
+sessão anônima separada por consulta permanece privada no Worker e é descartada
+ao concluir. A página pode ser fechada sem interromper a descoberta.
+
+O cache é atualizado após 24 horas por consulta, sujeito à prioridade da carga
+RPI e às franquias. São admitidas até 20 novas consultas/renovações diárias e
+500 etapas de consulta por dia (cada etapa segue no máximo três
+redirecionamentos internos permitidos). Um limite conservador de 1.000 CNPJs
+acompanhados e a margem de 750 MB impedem crescimento descontrolado. Esses
+limites não são ampliados automaticamente. Pausas por orçamento retomam após
+a renovação UTC; falha de fonte nunca equivale a zero processos.
+
+O índice `owner_process_links(document,number)` permite múltiplos titulares por
+processo. Nomes antigos retornados pelo mesmo CNPJ são percorridos e resultados
+duplicados não geram novas leituras de ficha. Uma consulta só é marcada como
+concluída depois de materializar as páginas e o total informado pelo INPI.
+Uma busca concluída descreve a consulta pública de marcas daquele CNPJ na data
+indicada; não é certidão de todos os direitos, nem abrange processos sigilosos,
+patentes ou decisões judiciais. Matriz e filiais são consultadas pelo CNPJ
+informado, sem atribuição automática de direitos entre documentos distintos.
+
+Na mesma página, **Comparar duas empresas** recebe dois CNPJs, termo de marca
+opcional e contexto fornecido pelo usuário. O relatório é produzido no Worker,
+sem IA, usa até 120 processos por empresa e sinaliza a truncagem. Compara nomes
+e classes de forma explicativa, sem concluir infração. Até três números citados
+nos despachos podem ter sua ficha oficial confirmada e armazenada, sem
+inventar seu CNPJ ou atribuí-los às empresas comparadas. A exportação HTML
+contém fontes, datas, cobertura e limitações; pode ser impressa pelo navegador.
+Não há envio de notificações jurídicas, compartilhamento com terceiros ou
+mudança de plano como parte dessa operação.
+
+`POST /api/inpi-compare` exige Firebase JWT e encaminha somente documentos,
+termo e contexto limitado ao binding privado. O GET de busca continua somente
+leitura; descoberta é iniciada por POST. Consulta e relatório não gravam dados
+da carteira no Firestore. Os registros históricos e backups são preservados.
+
+## Perfis complementares anteriores
+
 Na página **Busca de marcas**, informe o CNPJ em **Processos da empresa**. A
 consulta exige a mesma sessão Firebase das demais buscas. O formulário aceita
 CNPJ numérico ou alfanumérico, com ou sem máscara, validando os dois DVs segundo
@@ -8,8 +53,8 @@ o [manual da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-d
 O Pages encaminha `POST /api/inpi-search` com `{cnpj, after?, limit?}` ao Worker
 privado existente. O catálogo SQLite usa `profile_document(document,number)`;
 não percorre todos os blocos nem consulta uma IA. Até 30 resultados por página,
-com cursor por número. Um CNPJ sem vínculo conhecido retorna uma lista vazia e
-um aviso de cobertura parcial; não se conclui que a empresa não tenha marcas.
+com cursor por número. Enquanto a descoberta estiver pendente, uma lista vazia
+nunca é apresentada como ausência confirmada no INPI.
 
 ## Fontes e atualização
 

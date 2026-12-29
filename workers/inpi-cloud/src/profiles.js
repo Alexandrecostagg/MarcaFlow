@@ -1,6 +1,7 @@
 import { normalizeCnpj } from '../../../public/cnpj.js';
 import { clean, normalize, searchRecord, dispatchRule } from './domain.js';
 import { RequestError } from './errors.js';
+import { lookupJob, lookupStatus } from './owner-lookup.js';
 
 const DAY = 86400000;
 const iso = ms => new Date(ms).toISOString();
@@ -96,13 +97,17 @@ export async function refreshProfile(c) {
     c.mutate(() => { c.write('UPDATE process_profiles SET next_check_at=?,last_error=? WHERE number=?', iso(Date.now() + DAY / 4), 'Fonte complementar indisponível; última conferência preservada.', row.number); return {}; }, { maxRows: 8 });
   }
 }
-export function profileResult(c, row, indexed) {
-  const p = JSON.parse(row.payload), r = indexed || c.record(row.number);
+export function profileResult(c, row, indexed, catalogueDate) {
+  const p = JSON.parse(row.payload);
+  const official=p.source.kind==='official-register';
+  const needsIndex=!official||(catalogueDate??c.meta('status').lastPublicationDate)>p.source.checkedAt.slice(0,10);
+  const indexedRecord=indexed||(needsIndex?c.record(row.number):null);
+  const r=official && (!indexedRecord || indexedRecord.last_publication_date<=p.source.checkedAt.slice(0,10)) ? null : indexedRecord;
   const history = [...p.history, ...(r?.history || []).map(h => ({ ...h, sourceUrl: `https://revistas.inpi.gov.br/pdf/Marcas${h.rpi}.pdf` }))].sort((a, b) => b.publication_date.localeCompare(a.publication_date) || Number(b.rpi) - Number(a.rpi));
   const seen = new Set(), timeline = history.filter(h => { const key = `${h.rpi}:${h.dispatch_code}`; if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 100);
   const last = timeline[0];
   const newerOfficial = r && r.last_publication_date > (p.history[0]?.publication_date || p.registrationDate || p.filingDate);
-  const ownershipNeedsReview = Boolean(r?.holders && normalize(r.holders) !== normalize(p.holders));
+  const ownershipNeedsReview = Boolean(r?.holders && normalize(r.holders) !== normalize(p.holders)) || Boolean(official && !p.holderNames?.some(name=>(p.lookupOwnerAliases||[row.owner]).some(alias=>normalize(alias)===normalize(name))));
   const officialStatus = newerOfficial ? dispatchRule(r.last_dispatch_name).status : '';
   const expiryDate = r?.expiry_date || p.expiryDate;
   return { ...searchRecord(r || { number: p.number, brand: p.brand, holders: p.holders, classes: p.classes, presentation: p.presentation }, '', []),
@@ -115,7 +120,7 @@ export function profileResult(c, row, indexed) {
     specification: p.specification, lastRpi: last?.rpi || '', lastPublicationDate: last?.publication_date || '', lastDispatchCode: last?.dispatch_code || '', lastDispatchName: last?.dispatch_name || '',
     timeline, historyNote: p.historyNote, source: p.source, ownershipEvidence: p.ownershipEvidence, ownershipCheckedAt: p.ownershipCheckedAt,
     refreshWarning: row.last_error || '', stale: Date.now() - Date.parse(p.source.checkedAt) > 2 * DAY,
-    coverage: 'known-processes-and-imported-rpis', officialConfirmed: false };
+    legacyClasses:p.legacyClasses||[], coverage: official ? 'official-cnpj-query-and-imported-rpis' : 'known-processes-and-imported-rpis', officialConfirmed: official };
 }
 export function searchOwner(c, url) {
   const document = normalizeCnpj(url.searchParams.get('cnpj'));
@@ -123,8 +128,12 @@ export function searchOwner(c, url) {
   const after = url.searchParams.get('after') || '';
   if (after && !/^\d{9}$/.test(after)) throw new RequestError('Paginação inválida.');
   const limit = Math.min(30, Math.max(1, Number(url.searchParams.get('limit')) || 30));
-  const rows = c.sql.exec('SELECT * FROM process_profiles WHERE document=? AND number>? ORDER BY number LIMIT ?', document, after, limit + 1).toArray();
-  const results = rows.slice(0, limit).map(row => profileResult(c, row));
+  const job=lookupJob(c,document),completed=job?.status==='completed';
+  const rows = c.sql.exec(`SELECT p.number,p.payload,p.last_error,l.document,l.owner FROM owner_process_links l JOIN process_profiles p ON p.number=l.number WHERE l.document=? AND l.number>? AND (?=0 OR l.query_id=?)
+    UNION ALL SELECT p.number,p.payload,p.last_error,p.document,p.owner FROM process_profiles p WHERE p.document=? AND p.number>? AND ?=0 AND NOT EXISTS(SELECT 1 FROM owner_process_links l WHERE l.document=? AND l.number=p.number)
+    ORDER BY number LIMIT ?`,document,after,completed?1:0,job?.id||'',document,after,completed?1:0,document,limit+1).toArray();
+  const catalogue=c.meta('status');
+  const results = rows.slice(0, limit).map(row => profileResult(c, row,undefined,catalogue.lastPublicationDate));
   return { query: '', number: '', document, classes: [], total: results.length, results, nextCursor: rows.length > limit ? results.at(-1).number : null,
-    lastRpi: c.meta('status').lastRpi, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'known-processes-and-imported-rpis', completePortfolio: false };
+    lookup:lookupStatus(c,document),lastRpi: catalogue.lastRpi, hosting: 'cloudflare-sqlite', macRequired: false, coverage: completed?'official-cnpj-query-and-imported-rpis':'known-processes-and-imported-rpis', completePortfolio: false };
 }

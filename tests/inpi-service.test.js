@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { onRequestGet as searchGet, onRequestPost as searchPost } from '../functions/api/inpi-search.js';
 import { onRequestGet as monitorGet, onRequestPost as monitorPost } from '../functions/api/inpi-monitor.js';
+import { onRequestPost as comparePost } from '../functions/api/inpi-compare.js';
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = keys.publicKey.export({ format: 'jwk' });
@@ -34,14 +35,23 @@ globalThis.fetch = async (url, init) => {
 
 test('API aceita CNPJ exato e paginação autenticada, rejeita DV errado e consulta mista', async () => {
   const captured = [];
-  const env = { INPI_SERVICE_TOKEN: 'private-token', INPI_INDEX: { async fetch(url) { captured.push(new URL(url)); return Response.json({ results: [], document: '12ABC34501DE35', completePortfolio: false }); } } };
+  const env = { INPI_SERVICE_TOKEN: 'private-token', INPI_INDEX: { async fetch(url,init) { captured.push({url:new URL(url),body:JSON.parse(init.body)}); return Response.json({ results: [], document: '12ABC34501DE35', completePortfolio: false }); } } };
   const request = body => searchPost({ request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', headers: { authorization: `Bearer ${token()}` }, body: JSON.stringify(body) }), env });
   assert.equal((await request({ cnpj: '12.ABC.345/01DE-35', after: '900000001' })).status, 200);
-  assert.equal(captured[0].searchParams.get('cnpj'), '12ABC34501DE35'); assert.equal(captured[0].searchParams.get('after'), '900000001');
+  assert.equal(captured[0].url.pathname,'/owners/lookup');assert.equal(captured[0].body.cnpj,'12ABC34501DE35');assert.equal(captured[0].body.after,'900000001');
   assert.equal((await request({ cnpj: '12ABC34501DE34' })).status, 400);
   assert.equal((await request({ cnpj: '12ABC34501DE35', brand: 'MARCA' })).status, 400);
   assert.equal((await request({ cnpj: '12ABC34501DE35', after: 'invalid' })).status, 400);
   assert.equal(captured.length, 1);
+});
+
+test('comparação exige sessão válida, dois documentos distintos e encaminha somente campos permitidos',async()=>{
+  let sent;
+  const env={INPI_SERVICE_TOKEN:'synthetic',INPI_INDEX:{async fetch(url,init){assert.equal(new URL(url).pathname,'/owners/compare');sent=JSON.parse(init.body);return Response.json({aiUsed:false});}}};
+  const request=(body,bearer)=>comparePost({request:new Request('https://example.invalid/api/inpi-compare',{method:'POST',headers:{'content-type':'application/json',...(bearer?{authorization:`Bearer ${bearer}`}:{})},body:JSON.stringify(body)}),env});
+  const input={documents:['12ABC34501DE35','11222333000181'],focus:'MARCA',context:'Evidência de uso',privateField:'omit'};
+  assert.equal((await request(input)).status,401);assert.equal((await request(input,token())).status,200);assert.equal(sent.privateField,undefined);assert.equal(sent.context,'Evidência de uso');
+  assert.equal((await request({documents:[input.documents[0],input.documents[0]]},token())).status,400);
 });
 
 test('inpi-search e inpi-monitor exigem Firebase JWT válido', async () => {

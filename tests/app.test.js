@@ -91,6 +91,15 @@ test('busca por CNPJ mostra titular, situação, andamento, vigência e fonte se
   fill(form, { cnpj: '12ABC34501DE34' }); submit(form); assert.match(result.textContent, /CNPJ válido/); assert.equal(calls.length, 1);
 });
 
+test('comparação de empresas consulta dois CNPJs e mostra relatório com a titularidade de terceiro separada',async t=>{
+  const oldFetch=globalThis.fetch,oldCloud=window.marcaFlowCloud;t.after(()=>{globalThis.fetch=oldFetch;window.marcaFlowCloud=oldCloud;});
+  window.marcaFlowCloud={getIdToken:async()=>'synthetic'};const calls=[];
+  const companies=['12ABC34501DE35','11222333000181'].map(document=>({document,results:[],selected:[],statusCounts:{},sourceQueryCompleted:true}));
+  globalThis.fetch=async(url,options)=>{const body=JSON.parse(options.body);calls.push({url,body});return Response.json(url==='/api/inpi-search'?{results:[],lookup:{queryCompleted:true}}:{generatedAt:'2026-12-29T00:00:00Z',focus:'MARCA',companies,matches:[],conclusions:['Fabricante pode ser distinto do titular registral.'],limitations:['Consulta preliminar.'],legalSources:[],citedProcesses:[{number:'900000099',process:{holders:'TERCEIRO SINTETICO',brand:'MARCA',status:'Registrada'}}]});};
+  click('[data-view="search"]');const form=document.getElementById('company-comparison-form');fill(form,{leftCnpj:companies[0].document,rightCnpj:companies[1].document,focus:'MARCA'});submit(form);await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));
+  const result=document.getElementById('company-comparison-result');assert.match(result.textContent,/TERCEIRO SINTETICO/);assert.match(result.textContent,/não é atribuído automaticamente/);assert.ok(result.querySelector('#download-company-report'));assert.equal(calls.filter(c=>c.url==='/api/inpi-search').length,2);assert.equal(calls.filter(c=>c.url==='/api/inpi-compare').length,1);
+});
+
 test('lançamentos financeiros têm criação, edição, exclusão e backup completo', () => {
   click('[data-view="financial"]'); click('#add-honorario'); let form = document.getElementById('financial-entry-form');
   fill(form, { description: 'Honorário de teste', value: '100', date: '2026-12-01', status: 'paid' }); submit(form);
