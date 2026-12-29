@@ -98,7 +98,14 @@ export class InpiCatalog extends DurableObject {
   async alarm() {
     if (this.busy) { await this.ctx.storage.setAlarm(Date.now() + 60000); return; }
     this.busy = true;
-    try { const result = await this.sync(); if (!result.updated) await this.historyStep(); }
+    try {
+      let updated = false;
+      try { updated = Boolean((await this.sync()).updated); }
+      catch { console.warn('Portal INPI indisponível; atualização continua sinalizada e lote histórico preservado.'); }
+      // A prepared edition can advance without downloading the portal again.
+      // historyStep still enforces its UTC budget, leases and storage ceilings.
+      if (!updated) await this.historyStep();
+    }
     catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
     finally {
       this.busy = false;
