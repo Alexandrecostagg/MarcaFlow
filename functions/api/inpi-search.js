@@ -5,8 +5,9 @@ import {
   sanitizeText
 } from "../_shared/firebase-auth.js";
 import { inpiBackend } from '../_shared/inpi-backend.js';
+import { normalizeCnpj } from '../../public/cnpj.js';
 
-async function queryBackend(env, { q, classes, number, limit }) {
+async function queryBackend(env, { q, classes, number, cnpj, after, limit }) {
   const backend = inpiBackend(env);
   if (!backend.ready) {
     return json({
@@ -22,15 +23,21 @@ async function queryBackend(env, { q, classes, number, limit }) {
     ? classes.map(c => sanitizeText(c)).filter(Boolean).slice(0, 45).join(",")
     : sanitizeText(classes).slice(0, 120);
   const cappedLimit = Math.max(1, Math.min(100, Number(limit) || 30));
+  const document = cnpj ? normalizeCnpj(cnpj) : '';
+  if (cnpj && !document) return json({ error: 'Informe um CNPJ válido.', fallback: true, results: [] }, 400);
+  if (document && (query || cleanNumber)) return json({ error: 'Pesquise pelo CNPJ separadamente da marca ou processo.', fallback: true, results: [] }, 400);
+  if (after && !/^\d{9}$/.test(String(after))) return json({ error: 'Paginação inválida.', fallback: true, results: [] }, 400);
 
-  if (!query && !cleanNumber) {
-    return json({ error: "Informe a marca ou o número do processo para pesquisar.", fallback: true, results: [] }, 400);
+  if (!query && !cleanNumber && !document) {
+    return json({ error: "Informe a marca, o número do processo ou o CNPJ para pesquisar.", fallback: true, results: [] }, 400);
   }
 
   const params = new URLSearchParams({ limit: String(cappedLimit) });
   if (query) params.set("q", query);
   if (cleanNumber) params.set("number", cleanNumber);
   if (cleanClasses) params.set("classes", cleanClasses);
+  if (document) params.set('cnpj', document);
+  if (after) params.set('after', after);
 
   const response = await backend.fetch(`/search?${params.toString()}`, {
     method: "GET",
@@ -55,6 +62,8 @@ export async function onRequestGet(context) {
     q: url.searchParams.get("q") || url.searchParams.get("brand") || "",
     classes: url.searchParams.get("classes") || "",
     number: url.searchParams.get("number") || "",
+    cnpj: url.searchParams.get('cnpj') || '',
+    after: url.searchParams.get('after') || '',
     limit: url.searchParams.get("limit") || 30
   });
 }
@@ -68,6 +77,8 @@ export async function onRequestPost(context) {
     q: payload.brand || payload.q || "",
     classes: payload.classes || "",
     number: payload.number || "",
+    cnpj: payload.cnpj || '',
+    after: payload.after || '',
     limit: payload.limit || 30
   });
 }

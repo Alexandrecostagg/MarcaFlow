@@ -6,6 +6,7 @@ import { encodePack, decodePack } from './packs.js';
 import { coverage, historyAdmission, publicHistory, tomorrowUtc, HISTORY_INTERVAL_MS } from './history.js';
 import { RequestError } from './errors.js';
 import { queueEdition, advanceEditionStage, mergeProcess, STAGE_INTERVAL_MS } from './staging.js';
+import { profileSchema, importProfiles, refreshProfile, searchOwner, profileResult } from './profiles.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
@@ -47,6 +48,7 @@ export class InpiCatalog extends DurableObject {
       CREATE TABLE IF NOT EXISTS edition_stage (id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, old_id INTEGER, input BLOB, output BLOB);
       CREATE VIRTUAL TABLE IF NOT EXISTS pack_fts USING fts5(terms, tokenize='unicode61 remove_diacritics 2');`);
     if (!this.sql.exec('PRAGMA table_info(packs)').toArray().some(c => c.name === 'last_rpis')) this.sql.exec('ALTER TABLE packs ADD COLUMN last_rpis TEXT');
+    profileSchema(this.sql);
   }
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
   write(sql, ...args) {
@@ -105,6 +107,8 @@ export class InpiCatalog extends DurableObject {
       // A prepared edition can advance without downloading the portal again.
       // historyStep still enforces its UTC budget, leases and storage ceilings.
       if (!updated) await this.historyStep();
+      const stage = this.meta('editionStage');
+      if (!stage || stage.status === 'paused-budget' || stage.status === 'paused-storage') await refreshProfile(this);
     }
     catch { console.warn('Sincronização INPI adiada; última edição completa preservada.'); }
     finally {
@@ -230,6 +234,7 @@ export class InpiCatalog extends DurableObject {
     return result;
   }
   search(url) {
+    if (url.searchParams.has('cnpj')) return searchOwner(this, url);
     const query = clean(url.searchParams.get('q') || url.searchParams.get('brand')).slice(0, 120), requested = classes(url.searchParams.get('classes'));
     const number = digits(url.searchParams.get('number') || (/^\D*\d{6,}\D*$/.test(query) ? query : '')).slice(0, 20);
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 30));
@@ -256,7 +261,15 @@ export class InpiCatalog extends DurableObject {
         if (textCount >= limit * 3 && (!phon || phonCount >= limit * 2)) break;
       }
     }
-    const results = [...found.values()].filter(r => !requested.length || compatible(requested, r.classes)).map(r => searchRecord(r, query, requested)).sort(rank).slice(0, limit);
+    if (number && !found.has(number)) {
+      const row = this.sql.exec('SELECT * FROM process_profiles WHERE number=?', number).toArray()[0];
+      if (row) found.set(number, { number, ...JSON.parse(row.payload), classes: JSON.parse(row.payload).classes });
+    }
+    const results = [...found.values()].filter(r => !requested.length || compatible(requested, r.classes)).map(r => {
+      const row = this.sql.exec('SELECT * FROM process_profiles WHERE number=?', r.number).toArray()[0];
+      const scored = searchRecord(r, query, requested);
+      return row ? { ...scored, ...profileResult(this, row), similarity: scored.similarity, risk: scored.risk } : scored;
+    }).sort(rank).slice(0, limit);
     return { query, classes: requested, number, lastRpi: this.meta('status').lastRpi, total: results.length, results };
   }
   analyze(body) {
@@ -361,6 +374,12 @@ export class InpiCatalog extends DurableObject {
       if (!health.ok) throw new RequestError('Catálogo em preparação.', 503);
       if (url.pathname.startsWith('/history/')) return await this.historyCommand(request, url);
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
+      if (url.pathname === '/profiles/import' && request.method === 'POST') {
+        if (this.busy) throw new RequestError('Atualização em andamento.', 409);
+        this.busy = true;
+        try { return json(await importProfiles(this, (await readBody(request)).value)); }
+        finally { this.busy = false; }
+      }
       if (/^\/process\/\d{1,20}$/.test(url.pathname) && request.method === 'GET') {
         const record = this.record(url.pathname.split('/').at(-1)); if (!record) throw new RequestError('Processo não encontrado no índice.', 404);
         const { history, ...fields } = record; return json({ ...fields, classesList: classes(record.classes), dispatches: [...history].sort((a, b) => b.publication_date.localeCompare(a.publication_date) || Number(b.rpi) - Number(a.rpi)) });

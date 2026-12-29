@@ -40,7 +40,7 @@ export function tokens(record) {
 }
 export const indexTerms = records => [...new Set(records.flatMap(tokens))].join(' ');
 export function searchRecord(record, query, requestedClasses) {
-  return { number: record.number, brand: record.brand, presentation: record.presentation, classes: classes(record.classes), holders: record.holders, attorney: record.attorney, lastRpi: record.last_rpi, lastPublicationDate: record.last_publication_date, lastDispatchCode: record.last_dispatch_code, lastDispatchName: record.last_dispatch_name, complementaryText: record.complementary_text, ...collision(query || record.brand, requestedClasses, record.brand, record.classes) };
+  return { number: record.number, brand: record.brand, presentation: record.presentation, classes: classes(record.classes), holders: record.holders, attorney: record.attorney, lastRpi: record.last_rpi, lastPublicationDate: record.last_publication_date, lastDispatchCode: record.last_dispatch_code, lastDispatchName: record.last_dispatch_name, complementaryText: record.complementary_text, filingDate: record.filing_date || '', registrationDate: record.registration_date || '', expiryDate: record.expiry_date || '', ...collision(query || record.brand, requestedClasses, record.brand, record.classes) };
 }
 export const rank = (a, b) => ({ Alto: 3, Médio: 2, Baixo: 1 }[b.risk] - { Alto: 3, Médio: 2, Baixo: 1 }[a.risk]) || b.similarity - a.similarity;
 export function splitPack(records, prefix) {

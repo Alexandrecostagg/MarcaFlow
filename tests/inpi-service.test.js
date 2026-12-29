@@ -32,6 +32,18 @@ globalThis.fetch = async (url, init) => {
   throw new Error(`Unexpected fetch URL: ${url}`);
 };
 
+test('API aceita CNPJ exato e paginação autenticada, rejeita DV errado e consulta mista', async () => {
+  const captured = [];
+  const env = { INPI_SERVICE_TOKEN: 'private-token', INPI_INDEX: { async fetch(url) { captured.push(new URL(url)); return Response.json({ results: [], document: '12ABC34501DE35', completePortfolio: false }); } } };
+  const request = body => searchPost({ request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', headers: { authorization: `Bearer ${token()}` }, body: JSON.stringify(body) }), env });
+  assert.equal((await request({ cnpj: '12.ABC.345/01DE-35', after: '900000001' })).status, 200);
+  assert.equal(captured[0].searchParams.get('cnpj'), '12ABC34501DE35'); assert.equal(captured[0].searchParams.get('after'), '900000001');
+  assert.equal((await request({ cnpj: '12ABC34501DE34' })).status, 400);
+  assert.equal((await request({ cnpj: '12ABC34501DE35', brand: 'MARCA' })).status, 400);
+  assert.equal((await request({ cnpj: '12ABC34501DE35', after: 'invalid' })).status, 400);
+  assert.equal(captured.length, 1);
+});
+
 test('inpi-search e inpi-monitor exigem Firebase JWT válido', async () => {
   assert.equal((await searchGet({ request: new Request('https://example.invalid/api/inpi-search?q=AURORA'), env: {} })).status, 401);
   assert.equal((await searchPost({ request: new Request('https://example.invalid/api/inpi-search', { method: 'POST', body: '{"brand":"AURORA"}' }), env: {} })).status, 401);

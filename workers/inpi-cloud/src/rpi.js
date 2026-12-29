@@ -30,7 +30,16 @@ export function rpiParser(expected) {
       publicationDate = m ? `${m[3]}-${m[2]}-${m[1]}` : raw;
       addDays(publicationDate, 0);
     }
-    if (tag.name === 'processo') { record = { number: digits(tag.attributes.numero), brand: '', presentation: '', classes: [], holders: [], attorney: '', dispatches: [] }; attorneySeen = false; fallbackBrand = clean(tag.attributes.nome); }
+    if (tag.name === 'processo') {
+      const processDate = name => {
+        const raw = tag.attributes[name]; if (!raw) return '';
+        const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(raw);
+        const value = m ? `${m[3]}-${m[2]}-${m[1]}` : raw;
+        addDays(value, 0); return value;
+      };
+      record = { number: digits(tag.attributes.numero), brand: '', presentation: '', classes: [], holders: [], attorney: '', dispatches: [], filingDate: processDate('data-deposito'), registrationDate: processDate('data-concessao'), expiryDate: processDate('data-vigencia') };
+      attorneySeen = false; fallbackBrand = clean(tag.attributes.nome);
+    }
     if (!record) return;
     if (tag.name === 'marca') { record.presentation = clean(tag.attributes.apresentacao); record.brand = clean(tag.attributes.nome); }
     if (tag.name === 'classe-nice' && tag.attributes.codigo && !record.classes.includes(tag.attributes.codigo)) record.classes.push(tag.attributes.codigo);

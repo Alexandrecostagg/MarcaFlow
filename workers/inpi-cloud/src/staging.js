@@ -16,6 +16,7 @@ export function mergeProcess(old, rec, edition) {
   const field = (name, incoming) => newer ? incoming || old[name] || '' : old[name] || incoming || '';
   const brand = field('brand', rec.brand);
   const result = { ...old, number: rec.number, brand, brand_norm: brand.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, ''), phonetic: phonetic(brand), presentation: field('presentation', rec.presentation), classes: field('classes', rec.classes.join(', ')), holders: field('holders', rec.holders.join('; ')), attorney: field('attorney', rec.attorney), last_rpi: newer ? edition.rpi : old.last_rpi, last_publication_date: newer ? edition.publicationDate : old.last_publication_date, last_dispatch_code: newer ? dispatch.code || '' : old.last_dispatch_code, last_dispatch_name: newer ? dispatch.name || '' : old.last_dispatch_name, complementary_text: newer ? dispatch.complementaryText || '' : old.complementary_text, updated_at: iso(Date.now()), history: [...(old.history || []), ...rec.dispatches.map(d => ({ rpi: edition.rpi, publication_date: edition.publicationDate, dispatch_code: d.code, dispatch_name: d.name, complementary_text: d.complementaryText }))] };
+  for (const [key, incoming] of [['filing_date', rec.filingDate], ['registration_date', rec.registrationDate], ['expiry_date', rec.expiryDate]]) result[key] = field(key, incoming);
   result.history = [...new Map(result.history.map(h => [JSON.stringify(h), h])).values()]; return result;
 }
 function save(c, job, fields = {}, options) {
