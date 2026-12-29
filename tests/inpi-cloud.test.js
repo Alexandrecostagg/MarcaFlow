@@ -9,6 +9,7 @@ import { downloadEdition, rpiParser, editionFromPortal } from '../workers/inpi-c
 import { encodePack, decodePack } from '../workers/inpi-cloud/src/packs.js';
 import { coverage, historyAdmission, tomorrowUtc } from '../workers/inpi-cloud/src/history.js';
 import { inpiSyncHealthy } from '../functions/_shared/inpi-backend.js';
+import { profileHtml, profileImport, profileDocument } from './fixtures/inpi-profile.js';
 
 const secret = 'synthetic-cloud-service-token-0123456789';
 const record = (number, brand, overrides = {}) => ({ number, brand, brand_norm: normalize(brand), phonetic: phonetic(brand), classes: '35', holders: 'Titular sintético', attorney: '', presentation: 'Nominativa', last_rpi: '2999', last_publication_date: '2026-12-22', last_dispatch_code: 'IPAS009', last_dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '', history: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_code: 'IPAS009', dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '' }], ...overrides });
@@ -16,7 +17,7 @@ const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero=
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 // PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
-const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
@@ -38,6 +39,63 @@ async function seed(call, groups, olderEdition) {
   assert.equal(sealed.status, 200, await sealed.clone().text());
   return m;
 }
+
+test('CNPJ: três processos persistem sem modificar a cobertura das RPIs; consulta exata usa índice e não grava', async t => {
+  const { call, mf } = await create(t, async request => new Response(profileHtml(new URL(request.url).pathname.split('/')[2]), { headers: { 'content-type': 'text/html' } }), 'history');
+  await seed(call, [{ prefix: '800', records: [record('800000001', 'BASE PRESERVADA')] }]);
+  const before = await (await call('/ready')).json();
+  assert.equal((await call('/profiles/import', profileImport, 'wrong')).status, 401);
+  const importResponse = await call('/profiles/import', profileImport);
+  assert.equal(importResponse.status, 200, await importResponse.clone().text());
+  const imported = await importResponse.json();
+  assert.equal(imported.imported, 3); assert.equal(imported.recoveryBookmark, 'synthetic-recovery-bookmark'); assert.ok(imported.rowsWritten <= 16);
+  const after = await (await call('/ready')).json();
+  assert.equal(after.totalProcesses, before.totalProcesses); assert.equal(after.editionsCount, before.editionsCount); assert.equal(after.editionStage, before.editionStage);
+  const first = await (await call('/search?cnpj=12.ABC.345%2F01DE-35&limit=2')).json();
+  assert.deepEqual(first.results.map(r => r.number), ['900000001', '900000002']); assert.equal(first.nextCursor, '900000002'); assert.equal(first.completePortfolio, false);
+  assert.equal(first.results[0].expiryDate, '2027-08-05'); assert.equal(first.results[0].officialConfirmed, false); assert.equal(first.macRequired, false);
+  const page = await (await call(`/search?cnpj=${profileDocument}&after=${first.nextCursor}`)).json(); assert.deepEqual(page.results.map(r => r.number), ['900000003']);
+  assert.equal((await (await call('/search?cnpj=11222333000181')).json()).results.length, 0);
+  assert.equal((await call('/search?cnpj=12ABC34501DE34')).status, 400);
+  assert.equal((await (await call('/search?number=900000001')).json()).results[0].brand, 'MARCA SINTETICA');
+  assert.equal((await (await call('/ready')).json()).writeBudget.rows, after.writeBudget.rows);
+  await mf.unsafeEvictDurableObject('', 'HistoryCatalog', { name: 'catalog-v1' });
+  assert.equal((await (await call(`/search?cnpj=${profileDocument}`)).json()).total, 3);
+  const ns = await mf.getDurableObjectNamespace('CATALOG'), stub = ns.get(ns.idFromName('catalog-v1'));
+  const plan = JSON.parse(await stub.profileSqlForTest('EXPLAIN QUERY PLAN SELECT * FROM process_profiles WHERE document=? AND number>? ORDER BY number LIMIT ?', profileDocument, '', 31));
+  assert.match(JSON.stringify(plan), /profile_document/);
+});
+
+test('atualização complementar falha sem perder dados, respeita orçamento e acusa titular divergente na RPI', async t => {
+  let fail = false, expiry = '05/08/2027';
+  const { call, mf } = await create(t, async request => fail ? new Response('unavailable', { status: 503 }) : new Response(profileHtml(new URL(request.url).pathname.split('/')[2], { expiry }), { headers: { 'content-type': 'text/html' } }), 'history');
+  await seed(call, [{ prefix: '900', records: [record('900000001', 'MARCA SINTETICA', { holders: 'OUTRO TITULAR' })] }]);
+  const imported = await call('/profiles/import', profileImport); assert.equal(imported.status, 200, await imported.clone().text());
+  const ns = await mf.getDurableObjectNamespace('CATALOG'), stub = ns.get(ns.idFromName('catalog-v1'));
+  await stub.profileSqlForTest("UPDATE process_profiles SET next_check_at='2000-01-01T00:00:00.000Z'");
+  fail = true; await stub.refreshProfileForTest();
+  const r = (await (await call(`/search?cnpj=${profileDocument}`)).json()).results[0];
+  assert.equal(r.expiryDate, '2027-08-05'); assert.equal(r.ownershipNeedsReview, true); assert.match(r.refreshWarning, /preservada/); assert.equal(r.timeline[0].rpi, '2999');
+  fail = false; expiry = '05/08/2037';
+  await stub.profileSqlForTest("UPDATE process_profiles SET next_check_at='2100-01-01T00:00:00.000Z'");
+  await stub.profileSqlForTest("UPDATE process_profiles SET next_check_at='2000-01-01T00:00:00.000Z' WHERE number='900000001'");
+  await stub.refreshProfileForTest();
+  const refreshed = (await (await call(`/search?cnpj=${profileDocument}`)).json()).results[0];
+  assert.equal(refreshed.expiryDate, '2037-08-05'); assert.equal(refreshed.refreshWarning, '');
+  const budget = { day: new Date().toISOString().slice(0, 10), rows: 44999, nativeRowsKnown: 44999 };
+  await stub.profileSqlForTest('UPDATE meta SET value=? WHERE key=?', JSON.stringify(budget), 'writeBudget');
+  assert.equal((await call('/profiles/import', profileImport)).status, 429);
+  await stub.refreshProfileForTest(); assert.equal(JSON.parse(await stub.metaForTest('writeBudget')).rows, 44999);
+});
+
+test('datas oficiais do XML são preservadas e uma RPI antiga não regride a vigência', async () => {
+  const parser = rpiParser(3000);
+  parser.write(sample(3000).replace('numero="900200001"', 'numero="900200001" data-deposito="01/02/2010" data-concessao="29/12/2026" data-vigencia="29/12/2036"'));
+  const p = parser.close().records[0]; assert.equal(p.expiryDate, '2036-12-29'); assert.equal(p.filingDate, '2010-02-01');
+  const { mergeProcess } = await import('../workers/inpi-cloud/src/staging.js');
+  const merged = mergeProcess({ number: p.number, last_rpi: '3001', expiry_date: '2046-12-29', history: [] }, p, { rpi: '3000', publicationDate: '2026-12-29' });
+  assert.equal(merged.expiry_date, '2046-12-29');
+});
 
 test('catálogo SQLite real: autenticação, importação íntegra, busca e análise preservam registros individuais', async t => {
   const { call, mf } = await create(t);

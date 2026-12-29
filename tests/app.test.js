@@ -73,6 +73,24 @@ test('anterioridade e busca na carteira submetem sem navegação nem erros', asy
   await new Promise(resolve => setImmediate(resolve)); assert.match(document.getElementById('automated-search-result').textContent, /TESTE EDITADO/);
 });
 
+test('busca por CNPJ mostra titular, situação, andamento, vigência e fonte sem chamar IA', async t => {
+  const previousFetch = globalThis.fetch, previousCloud = window.marcaFlowCloud;
+  t.after(() => { globalThis.fetch = previousFetch; window.marcaFlowCloud = previousCloud; });
+  const calls = [];
+  window.marcaFlowCloud = { getIdToken: async () => 'synthetic-token' };
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    return Response.json({ document: '12ABC34501DE35', results: [{ number: '900000001', brand: '<script>teste</script>', holders: 'TITULAR SINTÉTICO', ownerDocument: '12ABC34501DE35', status: 'Registrada', statusSource: 'Catálogo público', expiryDate: '2027-08-05', source: { url: 'https://marcas.app/marcas/900000001/marca-900000001/', name: 'MarcasApp', checkedAt: '2026-12-29T00:00:00Z' }, timeline: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_name: 'Concessão de registro', dispatch_code: 'IPAS158' }] }] });
+  };
+  click('[data-view="search"]'); const form = document.getElementById('owner-search-form');
+  fill(form, { cnpj: '12.ABC.345/01DE-35' }); submit(form);
+  await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve));
+  const result = document.getElementById('owner-search-result');
+  assert.match(result.textContent, /TITULAR SINTÉTICO/); assert.match(result.textContent, /05\/08\/2027/); assert.match(result.textContent, /Concessão de registro/); assert.match(result.textContent, /Confirmação oficial atual pendente/);
+  assert.equal(result.querySelector('script'), null); assert.equal(calls.length, 1); assert.equal(calls[0].url, '/api/inpi-search'); assert.equal(calls[0].body.cnpj, '12ABC34501DE35');
+  fill(form, { cnpj: '12ABC34501DE34' }); submit(form); assert.match(result.textContent, /CNPJ válido/); assert.equal(calls.length, 1);
+});
+
 test('lançamentos financeiros têm criação, edição, exclusão e backup completo', () => {
   click('[data-view="financial"]'); click('#add-honorario'); let form = document.getElementById('financial-entry-form');
   fill(form, { description: 'Honorário de teste', value: '100', date: '2026-12-01', status: 'paid' }); submit(form);

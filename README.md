@@ -8,6 +8,7 @@ Aplicação para organizar clientes, processos de marcas, prazos, movimentaçõe
 - **Login e banco:** Firebase Authentication e Cloud Firestore, projeto `marcaflow-inpi`.
 - **Monitor RPI:** Alarme persistente do Cloudflare a cada 30 minutos e SQLite FTS5 persistente em nuvem. A implementação Python e a cópia local continuam disponíveis para desenvolvimento e retorno.
 - **Índice INPI em nuvem:** Pages → binding `INPI_INDEX` → Worker privado `marcaflow-inpi-cloud` → SQLite persistente do Cloudflare. Consultas e atualização da RPI funcionam sem o Mac; exigem login Firebase e credencial de serviço.
+- **Busca por CNPJ:** em Busca de marcas → Processos da empresa, consulte os vínculos conhecidos em nuvem com titular, situação reportada, andamento, vigência e fontes. A cobertura é parcial e os perfis complementares sinalizam a confirmação oficial pendente. [Operação e atualização](ops/INPI-CNPJ.md).
 - **Render:** não há serviço ou configuração do Render identificado neste repositório. Não é necessário migrar o banco para trabalhar neste plano.
 
 ## O que está implementado
