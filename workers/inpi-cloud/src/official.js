@@ -87,9 +87,9 @@ export function parseProcessList(html) {
 export function parseOfficialProfile(html, input, now = Date.now()) {
   const p = page(html), rows = p.rows.map(row => row.map(text));
   const field = label => rows.find(row => row.length>=2 && normalize(row[0]).replace(/\d/g, '') === normalize(label))?.[1] || '';
-  const number = field('Nº do Processo'), brand = field('Marca'), status = field('Situação');
+  const number = field('Nº do Processo'), brand = field('Marca'), status = field('Situação'), presentation=field('Apresentação');
   const holders = rows.filter(row => /^Titular\(\d+\):?$/.test(row[0])).map(row => row[1]).filter(Boolean);
-  if (number !== input.number || !brand || !status || !holders.length) throw new Error('Ficha oficial não confirmou número, marca e titular.');
+  if (number !== input.number || (!brand && !/figurativa/i.test(presentation) && input.brand!=='-') || !status || !holders.length) throw new Error('Ficha oficial não confirmou número, marca e titular.');
   const datesHeader = rows.findIndex(row => /Data de Dep[óo]sito/.test(row[0]) && /Data de Concess[ãa]o/.test(row[1] || ''));
   const dates = datesHeader < 0 ? [] : rows.slice(datesHeader + 1).find(row => row.length === 3 && row.some(s => /^\d{2}\/\d{2}\/\d{4}$/.test(s)) && row.every(s => !s || s === '-' || /^\d{2}\/\d{2}\/\d{4}$/.test(s))) || [];
   const classRows = rows.filter(row => /NCL\(\d+\)\s*\d{1,2}/.test(row[0]) && row.length === 3);
@@ -99,7 +99,7 @@ export function parseOfficialProfile(html, input, now = Date.now()) {
   }).join('; ');
   const classes = [...new Set(classRows.map(row => /NCL\(\d+\)\s*(\d{1,2})/.exec(row[0])[1]))];
   const history = rows.filter(row => /^\d{4}$/.test(row[0]) && /^\d{2}\/\d{2}\/\d{4}$/.test(row[1]) && row.length >= 5).map(row => ({ rpi: row[0], publication_date: date(row[1]), dispatch_code: /^\d+$/.test(row[2]) ? row[2] : '', dispatch_name: row[2], complementary_text: row.at(-1).slice(0,12000), sourceUrl: `https://revistas.inpi.gov.br/pdf/Marcas${row[0]}.pdf` })).sort((a,b)=>b.publication_date.localeCompare(a.publication_date)||Number(b.rpi)-Number(a.rpi));
-  return { number, brand, status, holders: holders.join('; '), holderNames: holders, presentation: field('Apresentação'), attorney: field('Procurador'),
+  return { number, brand, status, holders: holders.join('; '), holderNames: holders, presentation, attorney: field('Procurador'),
     classes: classes.length ? classes : input.classes || [], legacyClasses: input.legacyClasses || [], specification,
     filingDate: date(dates[0]) || input.filingDate || '', registrationDate: date(dates[1]), expiryDate: date(dates[2]), history,
     historyNote: history.length ? '' : 'A ficha consultada não trouxe publicações; confira a RPI e o cadastro oficial.',

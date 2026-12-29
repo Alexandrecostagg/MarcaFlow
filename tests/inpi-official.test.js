@@ -11,6 +11,13 @@ test('consulta oficial reconhece nomes antigos, lista paginada e dados completos
   assert.throws(()=>parseOwners('<p>Serviço indisponível</p>'));assert.throws(()=>parseOwners('<p>Digite o CAPTCHA para continuar</p>'));
   assert.deepEqual(parseOwners(ownersHtml([])).owners,[]);
 });
+test('marca figurativa sem elemento nominativo continua sendo um processo válido',()=>{
+  const input={...officialRecords[0],brand:'-'};
+  const html=officialDetail({...input,brand:''}).replace('Nominativa','Figurativa');
+  const result=parseOfficialProfile(html,input);
+  assert.equal(result.brand,'');assert.equal(result.presentation,'Figurativa');assert.equal(result.number,input.number);assert.equal(result.expiryDate,'2031-01-01');
+  assert.throws(()=>parseOfficialProfile(html.replace('Figurativa','Nominativa'),{...input,brand:'MARCA'}));
+});
 test('sessões oficiais ficam isoladas, redirecionamentos externos e páginas sem resultado confirmado falham',async()=>{
   assert.throws(()=>officialUrl('https://evil.invalid/pePI/'));assert.throws(()=>officialUrl('/pePI/servlet/LoginController?action=logingovbr'));
   const one={},two={};let count=0;
