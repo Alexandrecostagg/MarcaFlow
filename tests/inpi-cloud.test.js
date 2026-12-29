@@ -436,3 +436,17 @@ test('falha real do portal durante preparação permanece visível e não altera
   f.portal.status = 200; await f.stub.sync(); const recovered = await (await f.call('/ready')).json();
   assert.equal(inpiSyncHealthy(recovered), true); assert.deepEqual(recovered.editionStage, job); assert.equal(f.archives(), 0);
 });
+test('alarme pode confirmar lote já preparado quando o portal falha, mantendo aviso e limites',async t=>{
+ const f=await stagedFixture(t);await f.stub.queueEdition(f.edition,{historical:true});while((await f.getMeta('editionStage')).phase!=='commit')await f.step();
+ await f.setMeta('editionStage',{...await f.getMeta('editionStage'),nextRunAt:new Date(0).toISOString()});
+ f.portal.status=503;await f.setMeta('scheduler',{lastSuccessAt:new Date(Date.now()-3600000).toISOString(),lastError:''});
+ await f.stub.runAlarmForTest();const h=await(await f.call('/ready')).json();
+ assert.equal(h.history.status,'completed');assert.equal(h.editionStage,null);assert.equal(h.totalProcesses,36);assert.equal(inpiSyncHealthy(h),false);assert.ok(h.scheduler.lastError);assert.ok(Date.parse(h.scheduler.nextAlarmAt)>Date.now());
+ assert.ok(h.writeBudget.rows<45000);assert.equal(f.archives(),0);
+});
+test('falha do portal não contorna pausa de orçamento nem remove os lotes preparados',async t=>{
+ const f=await stagedFixture(t);await f.stub.queueEdition(f.edition,{historical:true});const original=await f.getMeta('editionStage');
+ const job={...original,status:'paused-budget',nextRunAt:new Date(tomorrowUtc()).toISOString()};await f.setMeta('editionStage',job);await f.setMeta('history',{...await f.getMeta('history'),status:'paused-budget',nextRunAt:job.nextRunAt});
+ await f.setMeta('writeBudget',{day:new Date().toISOString().slice(0,10),rows:39000,nativeRowsKnown:38900});await f.setMeta('scheduler',{lastSuccessAt:new Date(Date.now()-3600000).toISOString(),lastError:''});f.portal.status=503;
+ await f.stub.runAlarmForTest();const h=await(await f.call('/ready')).json();assert.deepEqual(h.editionStage,job);assert.equal(h.history.remaining,1);assert.equal(inpiSyncHealthy(h),false);assert.equal(h.writeBudget.rows-h.writeBudget.nativeRowsKnown,100);assert.ok(h.writeBudget.rows<39020);
+});
