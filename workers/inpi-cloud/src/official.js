@@ -92,6 +92,9 @@ export function parseOfficialProfile(html, input, now = Date.now()) {
   if (number !== input.number || (!brand && !/figurativa/i.test(presentation) && input.brand!=='-') || !status || !holders.length) throw new Error('Ficha oficial não confirmou número, marca e titular.');
   const datesHeader = rows.findIndex(row => /Data de Dep[óo]sito/.test(row[0]) && /Data de Concess[ãa]o/.test(row[1] || ''));
   const dates = datesHeader < 0 ? [] : rows.slice(datesHeader + 1).find(row => row.length === 3 && row.some(s => /^\d{2}\/\d{2}\/\d{4}$/.test(s)) && row.every(s => !s || s === '-' || /^\d{2}\/\d{2}\/\d{4}$/.test(s))) || [];
+  const nationalHeader = rows.findIndex(row => normalize(row[0])==='classenacional' && normalize(row[1])==='subclassenacional');
+  const national = nationalHeader < 0 ? [] : rows[nationalHeader+1] || [];
+  const nationalText = /^\d{1,2}$/.test(national[0]) && /^\d{1,2}$/.test(national[1]) ? national[2] : '';
   const classRows = rows.filter(row => /NCL\(\d+\)\s*\d{1,2}/.test(row[0]) && row.length === 3);
   const specification=p.rows.filter(row=>row.length===3&&/NCL\(\d+\)\s*\d{1,2}/.test(text(row[0]))).map(row=>{
     const popup=descendants(row[2],'div').find(d=>/^especificacao\d+$/.test(attr(d,'id')));
@@ -100,7 +103,7 @@ export function parseOfficialProfile(html, input, now = Date.now()) {
   const classes = [...new Set(classRows.map(row => /NCL\(\d+\)\s*(\d{1,2})/.exec(row[0])[1]))];
   const history = rows.filter(row => /^\d{4}$/.test(row[0]) && /^\d{2}\/\d{2}\/\d{4}$/.test(row[1]) && row.length >= 5).map(row => ({ rpi: row[0], publication_date: date(row[1]), dispatch_code: /^\d+$/.test(row[2]) ? row[2] : '', dispatch_name: row[2], complementary_text: row.at(-1).slice(0,12000), sourceUrl: `https://revistas.inpi.gov.br/pdf/Marcas${row[0]}.pdf` })).sort((a,b)=>b.publication_date.localeCompare(a.publication_date)||Number(b.rpi)-Number(a.rpi));
   return { number, brand, status, holders: holders.join('; '), holderNames: holders, presentation, attorney: field('Procurador'),
-    classes: classes.length ? classes : input.classes || [], legacyClasses: input.legacyClasses || [], specification,
+    classes: classes.length ? classes : input.classes || [], legacyClasses: input.legacyClasses || [], specification: specification || nationalText || '', disclaimer: field('Apostila'),
     filingDate: date(dates[0]) || input.filingDate || '', registrationDate: date(dates[1]), expiryDate: date(dates[2]), history,
     historyNote: history.length ? '' : 'A ficha consultada não trouxe publicações; confira a RPI e o cadastro oficial.',
     source: { name: 'INPI - pePI', url: officialUrl(input.url), kind: 'official-register', checkedAt: new Date(now).toISOString(), officialConfirmed: true } };

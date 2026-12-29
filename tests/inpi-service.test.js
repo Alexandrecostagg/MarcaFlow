@@ -47,10 +47,15 @@ test('API aceita CNPJ exato e paginação autenticada, rejeita DV errado e consu
 
 test('comparação exige sessão válida, dois documentos distintos e encaminha somente campos permitidos',async()=>{
   let sent;
-  const env={INPI_SERVICE_TOKEN:'synthetic',INPI_INDEX:{async fetch(url,init){assert.equal(new URL(url).pathname,'/owners/compare');sent=JSON.parse(init.body);return Response.json({aiUsed:false});}}};
+  const env={INPI_SERVICE_TOKEN:'synthetic',INPI_INDEX:{async fetch(url,init){sent=JSON.parse(init.body);assert.equal(new URL(url).pathname,sent.action?'/owners/report':'/owners/compare');return Response.json({aiUsed:false});}}};
   const request=(body,bearer)=>comparePost({request:new Request('https://example.invalid/api/inpi-compare',{method:'POST',headers:{'content-type':'application/json',...(bearer?{authorization:`Bearer ${bearer}`}:{})},body:JSON.stringify(body)}),env});
   const input={documents:['12ABC34501DE35','11222333000181'],focus:'MARCA',context:'Evidência de uso',privateField:'omit'};
   assert.equal((await request(input)).status,401);assert.equal((await request(input,token())).status,200);assert.equal(sent.privateField,undefined);assert.equal(sent.context,'Evidência de uso');
+  const three=[...input.documents,'11444777000161'];
+  assert.equal((await request({action:'generate',uid:'spoofed',documents:three},token())).status,200);
+  assert.deepEqual(sent.documents,three);assert.ok(sent.uid&&sent.uid!=='spoofed');
+  assert.equal((await request({action:'latest'},null)).status,401);
+  assert.equal((await request({documents:[...three,'11.222.333/0001-81']},token())).status,400);
   assert.equal((await request({documents:[input.documents[0],input.documents[0]]},token())).status,400);
 });
 

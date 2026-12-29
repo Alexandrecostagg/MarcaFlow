@@ -117,7 +117,7 @@ export function profileResult(c, row, indexed, catalogueDate) {
     expirySource: r?.expiry_date ? 'RPI importada' : p.source.name,
     expiryNeedsReview: Boolean(expiryDate && expiryDate < iso(Date.now()).slice(0, 10)),
     classes: r?.classes ? searchRecord(r, '', []).classes : p.classes,
-    specification: p.specification, lastRpi: last?.rpi || '', lastPublicationDate: last?.publication_date || '', lastDispatchCode: last?.dispatch_code || '', lastDispatchName: last?.dispatch_name || '',
+    specification: p.specification, disclaimer: p.disclaimer || '', lastRpi: last?.rpi || '', lastPublicationDate: last?.publication_date || '', lastDispatchCode: last?.dispatch_code || '', lastDispatchName: last?.dispatch_name || '',
     timeline, historyNote: p.historyNote, source: p.source, ownershipEvidence: p.ownershipEvidence, ownershipCheckedAt: p.ownershipCheckedAt,
     refreshWarning: row.last_error || '', stale: Date.now() - Date.parse(p.source.checkedAt) > 2 * DAY,
     legacyClasses:p.legacyClasses||[], coverage: official ? 'official-cnpj-query-and-imported-rpis' : 'known-processes-and-imported-rpis', officialConfirmed: official };

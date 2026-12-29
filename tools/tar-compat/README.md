@@ -1,6 +1,6 @@
 # Extração compatível para as ferramentas Firebase
 
-Pacote local privado, instalado como `tar`, com versão identificada por `marcaflow.1`. O parser é o pacote oficial `tar@8.0.5`, travado sob o alias `tar-modern`. Este diretório não contém um parser nem uma cópia modificada do código upstream.
+Pacote local privado, instalado como `tar`, com versão identificada por `marcaflow.1`. O parser é o pacote oficial `tar@8.2.3`, travado sob o alias `tar-modern`. Este diretório não contém um parser nem uma cópia modificada do código upstream.
 
 Firebase CLI 15.37.0 usa criação de arquivos; node-gyp 13.1.0 usa extração por arquivo e por stream Node. Tar 8 recebe `input` como iterável assíncrono. A ponte de `extract()` adapta somente a chamada sem `file`/`input` por `Duplex.from()`, preservando backpressure, erros e as opções do parser corrigido. As demais exportações são as do tar 8; não há promessa de compatibilidade geral com toda a API do tar 7.
 

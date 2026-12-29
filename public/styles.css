@@ -329,3 +329,8 @@ label input:focus, label select:focus, label textarea:focus { border-color: #73a
   .metric-grid { grid-template-columns: 1fr; }
   .dashboard-grid { grid-template-columns: 1fr; }
 }
+
+#company-comparison-form .page-actions, #company-comparison-result .page-actions { flex-wrap: wrap; }
+#company-comparison-form [hidden] { display:none; }
+#company-comparison-result:not(:empty) { margin-top: 20px; }
+#company-comparison-result .comparison-report p { font-size: inherit; }
