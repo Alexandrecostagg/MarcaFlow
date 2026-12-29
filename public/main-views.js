@@ -100,7 +100,11 @@ function searchView() {
     <div class="page-head"><div><h2>Busca de marcas</h2><p>Consulte processos por CNPJ ou compare marcas com a sua carteira e o índice INPI.</p></div><a class="link-button" href="${INPI_SEARCH_URL}" target="_blank" rel="noreferrer">Abrir busca oficial ↗</a></div>
     <article class="panel"><div class="panel-header"><div><h3>Processos da empresa</h3><p>Titularidade, situação, andamento e vigência por CNPJ</p></div></div><div class="panel-body">
       <form id="owner-search-form" class="agent-form"><label><span>CNPJ do titular</span><input required name="cnpj" autocomplete="off" maxlength="18" placeholder="00.000.000/0000-00" /></label><button type="submit" class="primary-button">Consultar processos pelo CNPJ</button></form>
-      <div id="owner-search-result" aria-live="polite"><p class="subtle">A consulta usa o catálogo em nuvem. A cobertura e as fontes aparecem nos resultados.</p></div>
+      <div id="owner-search-result" aria-live="polite"><p class="subtle">A busca descobre os processos na consulta pública do INPI e mantém o resultado em nuvem, sem cadastro prévio da empresa.</p></div>
+    </div></article>
+    <article class="panel" style="margin-top:15px"><div class="panel-header"><div><h3>Comparar duas empresas</h3><p>Relatório de situação, andamento e possíveis aproximações entre marcas</p></div></div><div class="panel-body">
+      <form id="company-comparison-form" class="agent-form"><div class="form-grid"><label><span>CNPJ da primeira empresa</span><input required name="leftCnpj" maxlength="18" /></label><label><span>CNPJ da segunda empresa</span><input required name="rightCnpj" maxlength="18" /></label><label><span>Marca em análise (opcional)</span><input name="focus" maxlength="120" placeholder="Ex.: AURORA" /></label><label><span>Contexto e evidências de uso (opcional)</span><textarea name="context" maxlength="2000" placeholder="Descreva os produtos e o que consta nas embalagens."></textarea></label></div><button type="submit" class="primary-button">Gerar relatório comparativo</button></form>
+      <div id="company-comparison-result" aria-live="polite"></div>
     </div></article>
     <section class="diagnosis-grid" style="margin-top:15px">
       <article class="panel"><div class="panel-header"><div><h3>Pesquisar marca</h3><p>Informe a marca e as classes de Nice pretendidas</p></div></div><div class="panel-body">

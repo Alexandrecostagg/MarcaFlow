@@ -10,6 +10,7 @@ import { encodePack, decodePack } from '../workers/inpi-cloud/src/packs.js';
 import { coverage, historyAdmission, tomorrowUtc } from '../workers/inpi-cloud/src/history.js';
 import { inpiSyncHealthy } from '../functions/_shared/inpi-backend.js';
 import { profileHtml, profileImport, profileDocument } from './fixtures/inpi-profile.js';
+import { ownersHtml, listHtml, officialDetail, officialRecords, officialOwner } from './fixtures/inpi-official.js';
 
 const secret = 'synthetic-cloud-service-token-0123456789';
 const record = (number, brand, overrides = {}) => ({ number, brand, brand_norm: normalize(brand), phonetic: phonetic(brand), classes: '35', holders: 'Titular sintético', attorney: '', presentation: 'Nominativa', last_rpi: '2999', last_publication_date: '2026-12-22', last_dispatch_code: 'IPAS009', last_dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '', history: [{ rpi: '2999', publication_date: '2026-12-22', dispatch_code: 'IPAS009', dispatch_name: 'Publicação de pedido de registro para oposição', complementary_text: '' }], ...overrides });
@@ -17,7 +18,7 @@ const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero=
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 // PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
-const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; import {advanceLookup} from './workers/inpi-cloud/src/owner-lookup.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} async wakeOwnerLookup(){} advanceLookupForTest(){this.sql.exec(\"UPDATE owner_queries SET next_run_at='2000-01-01T00:00:00.000Z'\");return advanceLookup(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
@@ -39,6 +40,38 @@ async function seed(call, groups, olderEdition) {
   assert.equal(sealed.status, 200, await sealed.clone().text());
   return m;
 }
+
+test('descoberta geral sem cadastro prévio: fluxo oficial, nomes antigos, paginação, fichas, cache e relatório preservam a RPI',async t=>{
+  let detailCalls=0;
+  const {call,mf}=await create(t,async request=>{
+    const u=new URL(request.url);if(u.hostname!=='busca.inpi.gov.br')return new Response('down',{status:503});
+    const response=html=>new Response(html,{headers:{'content-type':'text/html;charset=utf-8','set-cookie':'JSESSIONID=synthetic-session; Path=/pePI; HttpOnly'}});
+    if(u.pathname.includes('LoginController'))return response('<p>Consulta Base de Dados do INPI</p>');
+    if(request.method==='POST'){const b=new URLSearchParams(await request.text());assert.equal(b.get('cpf_cgc_numINPI'),profileDocument);return response(ownersHtml([officialOwner,'DENOMINACAO ANTIGA']));}
+    if(u.searchParams.get('Action')==='detail'){detailCalls++;return response(officialDetail(officialRecords[Number(u.searchParams.get('CodPedido'))-1]));}
+    return response(u.searchParams.get('page')==='2'?listHtml(officialRecords.slice(2),2,2):listHtml());
+  },'history');
+  await seed(call,[{prefix:'800',records:[record('800000001','BASE INALTERADA')]}]);
+  const before=await(await call('/ready')).json();
+  assert.equal((await(await call(`/search?cnpj=${profileDocument}`)).json()).total,0);
+  const start=await(await call('/owners/lookup',{cnpj:profileDocument})).json();assert.equal(start.lookup.status,'queued');assert.equal(start.total,0);
+  const ns=await mf.getDurableObjectNamespace('CATALOG'),stub=ns.get(ns.idFromName('catalog-v1'));
+  for(let i=0;i<25;i++){await stub.advanceLookupForTest();const current=await(await call(`/search?cnpj=${profileDocument}`)).json();if(current.lookup.queryCompleted)break;}
+  const result=await(await call(`/search?cnpj=${profileDocument}`)).json();assert.equal(result.total,3);assert.equal(result.lookup.queryCompleted,true);assert.equal(detailCalls,3);assert.equal(result.results[0].officialConfirmed,true);assert.equal(result.results[0].expiryDate,'2031-01-01');assert.equal(JSON.stringify(result).includes('synthetic-session'),false);assert.equal(JSON.stringify(result).includes('recoveryBookmark'),false);
+  const after=await(await call('/ready')).json();assert.equal(after.totalProcesses,before.totalProcesses);assert.equal(after.editionsCount,before.editionsCount);assert.equal(after.editionStage,before.editionStage);
+  const b=JSON.parse(await stub.metaForTest('ownerLookupBudget'));await call('/owners/lookup',{cnpj:profileDocument});assert.deepEqual(JSON.parse(await stub.metaForTest('ownerLookupBudget')),b);assert.equal(detailCalls,3);
+  const comparison=await(await call('/owners/compare',{documents:[profileDocument,'11222333000181'],focus:'MARCA SINTETICA'})).json();assert.equal(comparison.aiUsed,false);assert.equal(comparison.companies[0].results.length,3);assert.ok(comparison.limitations.some(s=>s.includes('parcial')));
+});
+
+test('descoberta não transforma fonte indisponível em ausência e respeita a pausa gratuita sem perder registros',async t=>{
+  const {call,mf}=await create(t,async()=>new Response('unavailable',{status:503}),'history');
+  await seed(call,[{prefix:'800',records:[record('800000001','BASE')]}]);
+  await call('/owners/lookup',{cnpj:profileDocument});
+  const ns=await mf.getDurableObjectNamespace('CATALOG'),stub=ns.get(ns.idFromName('catalog-v1'));
+  await stub.advanceLookupForTest();const unavailable=await(await call(`/search?cnpj=${profileDocument}`)).json();assert.equal(unavailable.lookup.status,'waiting-retry');assert.equal(unavailable.lookup.queryCompleted,false);
+  const day=new Date().toISOString().slice(0,10);await stub.profileSqlForTest('UPDATE meta SET value=? WHERE key=?',JSON.stringify({day,rows:44990,nativeRowsKnown:44990}),'writeBudget');
+  await stub.advanceLookupForTest();const paused=await(await call(`/search?cnpj=${profileDocument}`)).json();assert.equal(paused.lookup.status,'paused-budget');assert.equal(paused.lookup.queryCompleted,false);assert.ok((await(await call('/ready')).json()).writeBudget.rows>=44990);
+});
 
 test('CNPJ: três processos persistem sem modificar a cobertura das RPIs; consulta exata usa índice e não grava', async t => {
   const { call, mf } = await create(t, async request => new Response(profileHtml(new URL(request.url).pathname.split('/')[2]), { headers: { 'content-type': 'text/html' } }), 'history');

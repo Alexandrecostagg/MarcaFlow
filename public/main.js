@@ -5,6 +5,7 @@ import { copyClientUpdate } from "./agent.js?v=2026.12.01";
 import { exportTrackedPortfolio, syncWithOwnRpiService } from "./imports.js?v=2026.12.01";
 import { handleAutomatedSearch, handleOwnInpiSearch } from "./search.js?v=2026.12.01";
 import { handleOwnerSearch } from './owner-search.js';
+import { handleCompanyComparison } from './company-comparison.js';
 import { bindAlertActions, startAlertChecker } from "./alerts.js?v=2026.12.01";
 import { calculateGRUForRegistration, calculateGRUForRenewal, handleDownloadGRUPDF, handleCopyGRUDetails } from "./gru.js?v=2026.12.01";
 import { showPetitionForm } from "./petitions.js?v=2026.12.01";
@@ -92,6 +93,7 @@ function bindViewEvents() {
   document.getElementById("antteriority-form")?.addEventListener("submit", handleAntterioritySearch);
   document.getElementById("automated-search-form")?.addEventListener("submit", handleAutomatedSearch);
   document.getElementById('owner-search-form')?.addEventListener('submit', handleOwnerSearch);
+  document.getElementById('company-comparison-form')?.addEventListener('submit', handleCompanyComparison);
   document.getElementById("search-own-inpi-index")?.addEventListener("click", handleOwnInpiSearch);
   document.getElementById("sync-own-rpi")?.addEventListener("click", guardWorkspaceAction(async () => {
     try {

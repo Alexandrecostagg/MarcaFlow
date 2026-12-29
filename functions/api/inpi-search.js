@@ -7,7 +7,7 @@ import {
 import { inpiBackend } from '../_shared/inpi-backend.js';
 import { normalizeCnpj } from '../../public/cnpj.js';
 
-async function queryBackend(env, { q, classes, number, cnpj, after, limit }) {
+async function queryBackend(env, { q, classes, number, cnpj, after, limit, discover = false }) {
   const backend = inpiBackend(env);
   if (!backend.ready) {
     return json({
@@ -39,8 +39,9 @@ async function queryBackend(env, { q, classes, number, cnpj, after, limit }) {
   if (document) params.set('cnpj', document);
   if (after) params.set('after', after);
 
-  const response = await backend.fetch(`/search?${params.toString()}`, {
-    method: "GET",
+  const response = await backend.fetch(document && discover ? '/owners/lookup' : `/search?${params.toString()}`, {
+    method: document && discover ? 'POST' : 'GET',
+    ...(document && discover ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cnpj: document, after: after || '', limit: Math.min(30,cappedLimit) }) } : {}),
     signal: AbortSignal.timeout(12000)
   }).catch(() => null);
 
@@ -79,6 +80,7 @@ export async function onRequestPost(context) {
     number: payload.number || "",
     cnpj: payload.cnpj || '',
     after: payload.after || '',
+    discover: true,
     limit: payload.limit || 30
   });
 }
