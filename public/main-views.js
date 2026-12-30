@@ -114,7 +114,7 @@ function searchView() {
         </div>
         <label><span>Marca em análise (opcional)</span><input name="focus" maxlength="120" placeholder="Em branco, compara o portfólio disponível" /></label>
         <label><span>Contexto e evidências de uso (opcional)</span><textarea name="context" maxlength="2000" placeholder="Descreva os produtos e o que consta nas embalagens."></textarea></label>
-        <p class="subtle">O último relatório desta conta fica disponível por 24 horas e é substituído ao gerar outro. Você pode fechar a página durante a coleta.</p>
+        <p class="subtle">Você pode fechar a página durante a coleta. Abra o relatório em até 24 horas. Após a primeira abertura, a cópia na nuvem expira em até 15 minutos. Baixe o PDF ou HTML para guardar.</p>
         <div class="page-actions"><button type="submit" class="primary-button">Investigar e gerar relatório</button>
           <button type="button" id="latest-company-report" class="secondary-button">Abrir último relatório</button></div>
       </form>
