@@ -1,3 +1,4 @@
+import { watchBatch } from './watches.js';
 import { Buffer } from 'node:buffer';
 import { RequestError } from './errors.js';
 import { phonetic, splitPack, indexTerms } from './domain.js';
@@ -85,18 +86,24 @@ export async function advanceEditionStage(c) {
   }
   if (version(c.meta('status')) !== job.baseVersion) {
     if (!reserve(c, job, job.total + 8)) return pause(c, job, 'paused-budget');
-    return c.mutate(() => { c.write('DELETE FROM edition_stage'); c.setMeta('editionStage', null); if (job.kind === 'history') c.setMeta('history', { ...c.meta('history'), stage: null, status: 'running', nextRunAt: iso(Date.now() + 60000) }); return { discarded: true }; }, { budgetCredit: job.total + 8, maxRows: job.total + 8 });
+    return c.mutate(() => { c.write('DELETE FROM edition_stage'); c.setMeta('editionStage', null); if(job.kind==='forward'&&c.meta('watchDraft'))c.setMeta('watchDraft',null); if (job.kind === 'history') c.setMeta('history', { ...c.meta('history'), stage: null, status: 'running', nextRunAt: iso(Date.now() + 60000) }); return { discarded: true }; }, { budgetCredit: job.total + 8, maxRows: job.total + 8 });
   }
   if (c.sql.databaseSize >= 900000000) return pause(c, job, 'paused-storage');
   if (job.phase === 'prepare') {
     const batch = c.sql.exec('SELECT * FROM edition_stage WHERE id>? ORDER BY id LIMIT ?', job.cursor, job.batchSize).toArray();
     const reserved = batch.length + 8; if (!reserve(c, job, reserved)) return pause(c, job, 'paused-budget');
     try {
+      const alerts=job.kind==='forward'?watchBatch(c,job,true):null;
       let added = 0;
       const outputs = batch.map(row => {
         const old = row.old_id === null ? [] : decodePack(c.sql.exec('SELECT payload FROM packs WHERE id=?', row.old_id).toArray()[0].payload);
         const records = new Map(old.map(r => [r.number, r]));
-        for (const rec of decodePack(row.input)) { if (!records.has(rec.number)) added++; records.set(rec.number, mergeProcess(records.get(rec.number) || {}, rec, job)); }
+        for (const rec of decodePack(row.input)) {
+          if (!records.has(rec.number)) added++;
+          const merged=mergeProcess(records.get(rec.number) || {}, rec, job);
+          alerts?.accept(rec,merged);
+          records.set(rec.number,merged);
+        }
         const groups = splitPack([...records.values()], row.prefix).map(g => {
           const terms = indexTerms(g.records), oldTerms = g.prefix === row.prefix && row.old_id !== null ? c.sql.exec('SELECT terms FROM pack_fts WHERE rowid=?', row.old_id).toArray()[0]?.terms : null;
           return { prefix: g.prefix, count: g.records.length, payload: Buffer.from(encodePack(g.records)).toString('base64'), lastRpis: JSON.stringify([...new Set(g.records.map(r => r.last_rpi))]), terms, sameTerms: terms === oldTerms };
@@ -104,7 +111,7 @@ export async function advanceEditionStage(c) {
         return { id: row.id, output: encodePack([{ removePrefix: row.old_id !== null && !groups.some(g => g.prefix === row.prefix) ? row.prefix : null, groups }]) };
       });
       const cursor = batch.at(-1)?.id || job.cursor, next = { ...job, cursor, added: job.added + added, inFlightRows: 0, phase: cursor === job.total ? 'commit' : 'prepare', status: 'running', nextRunAt: iso(Date.now() + STAGE_INTERVAL_MS) };
-      return c.mutate(() => { for (const row of outputs) c.write('UPDATE edition_stage SET input=NULL,output=? WHERE id=?', row.output, row.id); c.setMeta('editionStage', next); if (job.kind === 'history') c.setMeta('history', { ...c.meta('history'), stage: { rpi: job.rpi, phase: next.phase, prepared: cursor, total: job.total }, status: 'running', nextRunAt: next.nextRunAt }); return { prepared: outputs.length, cursor }; }, { budgetCredit: reserved, maxRows: reserved, storageCeiling: 900000000 });
+      return c.mutate(() => { alerts?.save(); for (const row of outputs) c.write('UPDATE edition_stage SET input=NULL,output=? WHERE id=?', row.output, row.id); c.setMeta('editionStage', next); if (job.kind === 'history') c.setMeta('history', { ...c.meta('history'), stage: { rpi: job.rpi, phase: next.phase, prepared: cursor, total: job.total }, status: 'running', nextRunAt: next.nextRunAt }); return { prepared: outputs.length, cursor }; }, { budgetCredit: reserved, maxRows: reserved, storageCeiling: 900000000 });
     } catch (error) { return failure(c, job, error, reserved); }
   }
   const reserved = job.commitReservation; if (!reserve(c, job, reserved)) return pause(c, job, 'paused-budget');
@@ -126,7 +133,11 @@ export async function advanceEditionStage(c) {
       const next = { ...state, totalProcesses: state.totalProcesses + job.added, lastRpi: advances ? job.rpi : state.lastRpi, lastPublicationDate: advances ? job.publicationDate : state.lastPublicationDate, lastSyncedAt: importedAt, editionsCount: state.editionsCount + 1, editions: [edition, ...state.editions].sort((a, b) => Number(b.rpi) - Number(a.rpi)) };
       c.write('DELETE FROM edition_stage'); c.setMeta('status', next); c.setMeta('editionStage', null);
       if (job.kind === 'history') { const plan = c.meta('history'), remaining = coverage(next, plan.from, plan.to).missing.length; c.setMeta('history', { ...plan, stage: null, inFlightRows: 0, failures: 0, requiredReservationRows: 0, lastError: '', pauseReason: '', lastImportedRpi: job.rpi, lastCoreRowsWritten: coreRows, lastRowsWritten: coreRows + job.total + 4, lastAddedProcesses: job.added, status: remaining ? 'running' : 'completed', nextRunAt: remaining ? iso(Date.now() + 60000) : null, ...(remaining ? {} : { completedAt: importedAt }) }); }
-      else c.setMeta('scheduler', { ...c.meta('scheduler', {}), lastSuccessAt: importedAt, lastError: '' });
+      else {
+        if(advances)watchBatch(c,job,true).publish();
+        const scheduler=c.meta('scheduler',{});
+        c.setMeta('scheduler', { ...scheduler, pendingEditions:Math.max(0,(scheduler.pendingEditions||0)-1),lastSuccessAt: importedAt, lastError: '' });
+      }
       return { processed: true, rpi: job.rpi, added: job.added, coreRowsWritten: coreRows };
     }, { budgetCredit: reserved, maxRows: reserved, storageCeiling: 900000000 });
   } catch (error) { return failure(c, job, error, reserved); }

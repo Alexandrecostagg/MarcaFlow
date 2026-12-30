@@ -15,12 +15,16 @@ export const appState = {
   documentFilters: { type: "", processId: "" },
   rpiFilters: { rpi: "", search: "" },
   inpiServiceStatus: null,
+  watchDraft: null,
+  rpiUnread: 0,
   remoteRpiSyncing: false
 };
 
 /** Reinicia estado transitório de telas e formulários na troca de conta. */
 export function resetAccountUiState(user) {
   appState.cloudUser = user;
+  appState.rpiUnread = 0;
+  appState.watchDraft = null;
   appState.editingProcessId = null;
   appState.editingClientId = null;
   appState.editingDocumentId = null;

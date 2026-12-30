@@ -1,3 +1,4 @@
+import {centerView,bindCenter} from './rpi-center.js';
 /**
  * MarcaFlow - Módulo de Alertas Proativos
  * Notificações push, email e integração com Google Calendar
@@ -299,6 +300,7 @@ function parseThresholdsInput(value) {
  * Handler para botões de ação de alertas
  */
 function bindAlertActions() {
+  bindCenter(document.getElementById('rpi-center'));
   document.getElementById("request-notification-permission")?.addEventListener("click", requestNotificationPermission);
   document.getElementById("alert-config-form")?.addEventListener("submit", guardWorkspaceAction(event => {
     event.preventDefault();
@@ -359,8 +361,9 @@ function alertsView() {
 
   return `
     <div class="page-head"><div><h2>Alertas Proativos</h2><p>Monitore prazos internos, legais e vencimentos de GRUs com antecedência.</p></div></div>
+    ${centerView()}
     <div class="notice quiet">
-      <strong>Status atual:</strong>
+      <strong>Prazos da carteira</strong>
       Alertas: ${config.enabled ? "Ativos" : "Pausados"} |
       Push navegador: ${config.channels.push ? "✅" : "❌"} |
       Google Calendar: ${config.channels.calendar ? "✅" : "❌"}

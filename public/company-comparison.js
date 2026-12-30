@@ -1,3 +1,4 @@
+import {bindReportWatch} from './rpi-center.js';
 import { escapeHtml as esc } from './utils.js?v=2026.12.01';
 import { comparisonDocuments, comparisonError, MAX_COMPANIES } from './cnpj.js';
 import { sections, safeSource, companyNames } from './comparison-content.js';
@@ -97,8 +98,9 @@ function download(blob,file){
 }
 function show(container,report){
   const name='relatorio-marcas-'+report.generatedAt.slice(0,10);
-  container.innerHTML=`<div class="page-actions">${report.pdf?'<button type="button" class="primary-button" id="download-company-pdf">Baixar PDF</button>':''}<button type="button" class="secondary-button" id="download-company-report">Baixar HTML</button></div>${renderComparison(report,true)}`;
+  container.innerHTML=`<div class="page-actions">${report.pdf?'<button type="button" class="primary-button" id="download-company-pdf">Baixar PDF</button>':''}<button type="button" class="secondary-button" id="download-company-report">Baixar HTML</button></div><details class="watch-create" data-report-watch></details>${renderComparison(report,true)}`;
   bindInvestigation(container);
+  bindReportWatch(container,report);
   container.querySelector('#download-company-pdf')?.addEventListener('click',()=>{
     const bytes=Uint8Array.from(atob(report.pdf),c=>c.charCodeAt(0));
     download(new Blob([bytes],{type:'application/pdf'}),name+'.pdf');
