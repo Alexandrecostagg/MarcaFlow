@@ -19,7 +19,8 @@ export async function monitorProduction({ fetchImpl = fetch, timeoutMs = 10000 }
     try {
       const response = await fetchImpl(base + probe.path, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), ...probe.options });
       const ok = response.status === probe.status && (!probe.valid || await probe.valid(response));
-      return { name: probe.name, ok, status: response.status, durationMs: Date.now() - started };
+      const warning = ok && probe.name === 'inpi-readiness' && response.headers?.get('x-catalog-budget') === 'near-limit';
+      return { name: probe.name, ok, ...(warning ? { warning: 'catalog-budget-80' } : {}), status: response.status, durationMs: Date.now() - started };
     } catch (error) {
       return { name: probe.name, ok: false, reason: ['TimeoutError', 'AbortError'].includes(error.name) ? 'timeout' : 'request-or-format-error', durationMs: Date.now() - started };
     }
@@ -36,5 +37,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     fs.renameSync(target + '.tmp', target);
   }
   console.log(JSON.stringify(report, null, 2));
+  if (report.checks.some(check => check.warning === 'catalog-budget-80'))
+    console.warn('::warning title=Consumo do catálogo INPI::Um limite interno chegou a 80%. Confira os contadores privados e o uso compartilhado na Cloudflare.');
   if (!report.ok) process.exitCode = 1;
 }

@@ -36,3 +36,14 @@ test('timeout, erro de rede e JSON inválido falham de forma independente', asyn
   assert.equal(result.checks.filter(check => !check.ok).length, 3);
   assert.equal(JSON.stringify(result).includes('não registrar'), false);
 });
+
+test('avisa sobre orçamento interno sem publicar saldos ou reprovar a saúde',async()=>{
+  const fetchImpl=async(url,options)=>{
+    const response=await fake()(url,options);
+    if(url.endsWith('/api/inpi-health'))response.headers.set('x-catalog-budget','near-limit');
+    return response;
+  };
+  const result=await monitorProduction({fetchImpl});
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.checks.filter(c=>c.warning).map(c=>c.warning),['catalog-budget-80']);
+});

@@ -12,3 +12,8 @@ class_name = "InpiCatalog"
 [[migrations]]
 tag = "v1-sqlite"
 new_sqlite_classes = ["InpiCatalog"]
+
+# Preserve o teto de CPU por chamada e o limite anterior de subrequisições.
+[limits]
+cpu_ms = 30000
+subrequests = 50
