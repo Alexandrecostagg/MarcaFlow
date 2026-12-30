@@ -1,3 +1,4 @@
+import {riskBlocks,timelineBlocks} from './investigation.js';
 import {formatCnpj} from './cnpj.js';
 
 const date = v => /^\d{4}-\d{2}-\d{2}$/.test(v||'') ? v.split('-').reverse().join('/') : 'não informada';
@@ -14,9 +15,9 @@ const status = p => [p.status || 'Situação indisponível',
 ].filter(Boolean).join(' · ');
 const short = (s,n=480) => (s||'').length>n?s.slice(0,n)+'… Consulte a ficha completa.':s;
 export function stage(p) {
+  if(/aguardando|em exame|em andamento|pendente|em análise/i.test(p.status))return 'Em andamento';
   if(/extint|arquivad|cancelad|indeferid/i.test(p.status))return 'Histórico';
   if(/em vigor/i.test(p.status)&&!p.expiryNeedsReview&&!p.ownershipNeedsReview&&p.officialConfirmed&&!p.stale)return 'Em vigor';
-  if(/aguardando|em exame|em andamento|pendente|em análise/i.test(p.status))return 'Em andamento';
   return 'Conferir';
 }
 export function safeSource(value) {
@@ -26,16 +27,17 @@ export function safeSource(value) {
   }catch{ /* Só há link quando a fonte é conhecida. */ }
   return '';
 }
+export const companyNames=companies=>companies.map((c,i)=>{
+    const latest=c.results.slice().sort((a,b)=>String(b.filingDate||'').localeCompare(a.filingDate||'')).find(p=>p.holders&&!p.ownershipNeedsReview);
+    return (i+1)+' · '+(latest?.holders||formatCnpj(c.document));
+  });
 // Blocos comuns ao documento em nuvem, ao relatório na página e à exportação offline.
 export function sections(report) {
   const blocks=[];
   const group=title=>blocks.push({title,heading:true});
   const add=(title,lines,extra={})=>blocks.push({title,lines:lines.filter(Boolean),...extra});
   const companies=report.companies;
-  const names=companies.map((c,i)=>{
-    const latest=c.results.slice().sort((a,b)=>String(b.filingDate||'').localeCompare(a.filingDate||'')).find(p=>p.holders&&!p.ownershipNeedsReview);
-    return (i+1)+' · '+(latest?.holders||formatCnpj(c.document));
-  });
+  const names=companyNames(companies);
   const index=new Map();
   companies.forEach((c,i)=>c.results.forEach(p=>index.set(p.number,{p,i})));
   const summary=p=>[p.number,label(p),p.presentation,classes(p),status(p)].filter(Boolean).join(' · ');
@@ -50,6 +52,7 @@ export function sections(report) {
       p.source?.checkedAt?'Consulta em '+date(p.source.checkedAt.slice(0,10))+' · '+p.source.name:''
     ],{image:img,link:p.source?.url});
   };
+  if(report.investigation)riskBlocks(report,names,summary,index,group,add);
   group('Resumo por titular');
   add(report.focus?'Marca em análise • '+report.focus:'Portfólios consultados',[
     date(report.generatedAt.slice(0,10))+' · '+companies.length+' empresas · '+(report.pairs?.length||1)+' pares',
@@ -101,6 +104,7 @@ export function sections(report) {
     }
   }
   add('Como interpretar',report.conclusions);
+  if(report.investigation)timelineBlocks(report,names,group,add);
   for(const company of companies){
     const i=companies.indexOf(company);
     group(names[i]);
@@ -110,7 +114,7 @@ export function sections(report) {
     for(const p of company.selected){
       detail(p);
       const events=p.timeline||[];
-      if(events.length)add('Andamentos • '+p.number,events.slice(0,5).map(h=>date(h.publication_date)+' · RPI '+h.rpi+' · '+h.dispatch_name+' '+short(h.complementary_text,280)));
+      if(!report.investigation&&events.length)add('Andamentos • '+p.number,events.slice(0,5).map(h=>date(h.publication_date)+' · RPI '+h.rpi+' · '+h.dispatch_name+' '+short(h.complementary_text,280)));
     }
     const others=company.compact?[]:company.results.filter(p=>!company.selected.some(s=>s.number===p.number));
     if(others.length)add('Outros processos da empresa',['Inclui marcas fora do termo pesquisado.']);
@@ -122,7 +126,7 @@ export function sections(report) {
     for(const r of report.citedProcesses)if(r.process)detail({...r.process,number:r.number});else add(r.number,['Ficha citada ainda não confirmada.']);
   }
   group('Cobertura e fontes');
-  add('Limites da consulta',[...report.limitations,'Até cinco andamentos por ficha selecionada. Textos extensos são resumidos. Consulte as fichas para o teor integral.']);
+  add('Limites da consulta',[...report.limitations,report.investigation?'A linha do tempo reúne as datas disponíveis e até 100 publicações por ficha, conforme o volume. Textos longos são resumidos.':'Até cinco andamentos por ficha selecionada. Textos extensos são resumidos. Consulte as fichas para o teor integral.']);
   for(const s of report.legalSources)add(s.name,[],{link:s.url});
   return blocks;
 }

@@ -75,9 +75,14 @@ export async function advanceReport(c){
   let output;
   try{
     const report=await compareCompanies(c,input,false);
+    // Reutiliza as publicações já obtidas. Limita o volume extra nas carteiras grandes.
+    const count=report.companies.reduce((n,c)=>n+c.selected.length,0);
+    const limit=Math.max(5,Math.min(100,Math.floor(300/Math.max(1,count))));
     for(const company of report.companies){
+      const selected=new Set(company.selected);
       for(const p of company.results){
-        p.timeline=p.timeline.slice(0,5).map(h=>({...h,complementary_text:(h.complementary_text||'').slice(0,600)}));
+        p.publicationCount=p.timeline.length;
+        p.timeline=p.timeline.slice(0,selected.has(p)?limit:5).map(h=>({...h,complementary_text:(h.complementary_text||'').slice(0,600)}));
       }
     }
     await reportImages(c,report);

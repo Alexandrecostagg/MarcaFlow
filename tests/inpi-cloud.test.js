@@ -70,6 +70,9 @@ test('descoberta geral sem cadastro prévio: fluxo oficial, nomes antigos, pagin
   const resultPdf=await call('/owners/report',latest);
   assert.equal(resultPdf.status,200,await resultPdf.clone().text());
   const ready=await resultPdf.json();
+  assert.equal(ready.investigation.version,1);
+  assert.equal(ready.investigation.partial,true);
+  assert.equal(ready.companies[0].selected[0].publicationCount,ready.companies[0].selected[0].timeline.length);
   assert.equal(ready.pairs.length,3);assert.equal(ready.companies.length,3);
   assert.ok(ready.limitations.some(s=>s.includes('parcial')));
   assert.equal(Buffer.from(ready.pdf,'base64').subarray(0,5).toString(),'%PDF-');

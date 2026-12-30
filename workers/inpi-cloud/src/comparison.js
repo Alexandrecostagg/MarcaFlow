@@ -1,4 +1,5 @@
 import { comparisonDocuments, comparisonError } from '../../../public/cnpj.js';
+import { investigate } from './investigation.js';
 import { stage } from '../../../public/comparison-content.js';
 import { clean, normalize, phonetic, compatible } from './domain.js';
 import { searchOwner } from './profiles.js';
@@ -8,7 +9,7 @@ import { enqueueLookup } from './owner-lookup.js';
 
 export const LEGAL_SOURCES=[
   {name:'Lei 9.279/1996, arts. 124 XIX, 129 e 133',url:'https://www.planalto.gov.br/ccivil_03/leis/l9279.htm'},
-  {name:'Manual de Marcas do INPI',url:'https://manualdemarcas.inpi.gov.br/'},
+  {name:'Manual de Marcas do INPI • item 5.11',url:'https://manualdemarcas.inpi.gov.br/projects/manual/wiki/5%C2%B711_An%C3%A1lise_do_requisito_da_disponibilidade_do_sinal_marc%C3%A1rio'},
   {name:'RPI - publicações oficiais',url:'https://revistas.inpi.gov.br/rpi/'}
 ];
 function company(c,document){
@@ -54,9 +55,12 @@ function comparePair(left, right, i, j) {
   return pair;
 }
 export function explainComparison(companies,focus='',references=[]) {
+  return investigate(draftComparison(companies,focus,references));
+}
+function draftComparison(companies,focus='',references=[]) {
   const key=normalize(focus),sound=phonetic(key);
   const selected=companies.map(c=>({...c,selected:c.results.filter(p=>aliasMatch(normalize(p.brand),key,sound))}));
-  const lists=selected.map(c=>c.selected.map(descriptor));
+  const lists=selected.map(c=>c.selected.map(descriptor).sort((a,b)=>Number(stage(a.p)==='Histórico')-Number(stage(b.p)==='Histórico')));
   const pairs=[],matches=[];
   for(let i=0;i<lists.length;i++) for(let j=i+1;j<lists.length;j++) pairs.push(comparePair(lists[i],lists[j],i,j));
   // Distribui o espaço entre todos os pares antes de incluir exemplos adicionais.
@@ -84,7 +88,7 @@ export function explainComparison(companies,focus='',references=[]) {
   });
   const cited=[...allCited].slice(0,3);
   const complete=companies.every(c=>c.sourceQueryCompleted);
-  return {schemaVersion:2,generatedAt:new Date().toISOString(),focus,companies:selected,matches,administrativeLinks,transfers,
+  return {schemaVersion:3,generatedAt:new Date().toISOString(),focus,companies:selected,matches,administrativeLinks,transfers,
     pairs:pairs.map(({leftCompany,rightCompany,count,active,historicalCount})=>({leftCompany,rightCompany,count,active,historicalCount})),
     citedProcesses:cited.map(number=>({number,process:references.find(p=>p.number===number)||null})),
     conclusions:[
@@ -120,7 +124,7 @@ export async function compareCompanies(c,input,enqueue=true){
   const documents=comparisonDocuments(input.documents);
   if(!documents)throw new RequestError(comparisonError);
   if(enqueue)for(const document of documents)enqueueLookup(c,document);
-  const focus=clean(input.focus).slice(0,120),companies=documents.map(d=>company(c,d)),draft=explainComparison(companies,focus),references=[];
+  const focus=clean(input.focus).slice(0,120),companies=documents.map(d=>company(c,d)),draft=draftComparison(companies,focus),references=[];
   // Fichas nacionais em cache anteriores à leitura da especificação livre.
   const legacy=draft.companies.flatMap(c=>c.selected).filter(p=>p.officialConfirmed&&p.legacyClasses?.length&&!p.specification);
   for(const p of legacy.slice(0,2)){
@@ -133,5 +137,5 @@ export async function compareCompanies(c,input,enqueue=true){
   }
   for(const item of draft.citedProcesses){try{references.push(await reference(c,item.number));}catch{/* A ausência da ficha referenciada permanece explícita. */}}
   for(const cited of draft.citedProcesses)cited.process=references.find(p=>p.number===cited.number)||null;
-  return {...draft,userContext:clean(input.context).slice(0,2000)};
+  return investigate({...draft,userContext:clean(input.context).slice(0,2000)});
 }
