@@ -1257,3 +1257,57 @@ test('serviço próprio INPI + IA extrai texto-complementar, analisa colidência
   assert.match(searchText, /Índice próprio INPI/);
   assert.match(searchText, /AURORA BRASIL/);
 });
+
+test('central privada permite monitorar investigação, filtrar e marcar leitura sem expor o HTML da RPI',async t=>{
+  const oldFetch=globalThis.fetch,oldCloud=window.marcaFlowCloud;
+  t.after(()=>{globalThis.fetch=oldFetch;window.marcaFlowCloud=oldCloud;click('[data-view="dashboard"]');});
+  const flush=async()=>{await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));};
+  window.marcaFlowCloud={getIdToken:async()=>'synthetic',auth:{currentUser:{uid:'QA'}}};
+  const calls=[];
+  const event={key:'k',kind:'citation',number:'900000009',title:'<img src=x> teste',rpi:'3000',date:'2026-10-10',references:['900000001'],priority:'Alta'};
+  const rule={id:'watch1',brand:'SINAL',classes:['30'],numbers:['900000001'],afterRpi:2999,history:[],expiries:{},events:[event]};
+  globalThis.fetch=async(url,options)=>{
+    assert.equal(url,'/api/inpi-watches');
+    const body=JSON.parse(options.body);calls.push(body);
+    if(body.action==='read')event.read=true;
+    return Response.json({watches:[rule],unread:event.read?0:1,lastRpi:'3000'});
+  };
+  const {bindReportWatch}=await import('../public/rpi-center.js');
+  const root=document.createElement('section');
+  root.innerHTML='<details data-report-watch></details>';document.body.append(root);
+  bindReportWatch(root,{focus:'SINAL',companies:[{selected:[{number:'900000001',classes:['30']}]},{selected:[]}]});
+  submit(root.querySelector('form'));await flush();
+  assert.deepEqual(calls[0],{action:'create',brand:'SINAL',numbers:['900000001'],classes:['30']});
+  assert.match(root.querySelector('output').textContent,/ativado/);
+  root.remove();
+  click('#notification-button');await flush();
+  assert.ok(document.querySelector('#rpi-center'));
+  assert.equal(document.querySelector('.watch-event img'),null);
+  assert.match(document.querySelector('.watch-event').textContent,/900000001/);
+  change('.watch-filters [name=kind]','movement');assert.equal(document.querySelector('.watch-event'),null);
+  change('.watch-filters [name=kind]','citation');click('.watch-event [data-action=read]');await flush();
+  assert.ok(document.querySelector('.watch-event.is-read'));
+  assert.equal(calls.length,3);assert.equal(calls[2].key,'k');
+  click('.watch-filters [name=onlyNew]');assert.equal(document.querySelector('.watch-event'),null);
+});
+
+test('link de monitoramento apenas prepara dados escapados e exige ativação',async t=>{
+  const previous=window.marcaFlowCloud;
+  const oldFetch=globalThis.fetch;
+  const {appState}=await import('../public/app-state.js?v=2026.12.01');
+  const {prepareWatchLink}=await import('../public/rpi-center.js');
+  const initial=appState.cloudUser;
+  t.after(()=>{appState.cloudUser=initial;appState.watchDraft=null;window.marcaFlowCloud=previous;globalThis.fetch=oldFetch;click('[data-view="dashboard"]');});
+  const actions=[];
+  window.marcaFlowCloud={getIdToken:async()=>'qa'};
+  globalThis.fetch=async(url,options)=>{actions.push(JSON.parse(options.body).action);return Response.json({watches:[],unread:0});};
+  appState.cloudUser={uid:'qa'};
+  window.history.replaceState(null,'','/#monitorar=CAF%C3%89&processos=900000001,900000002&classes=30,35');
+  prepareWatchLink();window.render();
+  await new Promise(resolve=>setImmediate(resolve));
+  const form=document.querySelector('#rpi-center form');
+  assert.equal(form.elements.brand.value,'CAFÉ');
+  assert.equal(form.elements.numbers.value,'900000001, 900000002');
+  assert.equal(form.elements.classes.value,'30, 35');
+  assert.equal(window.location.hash,'');assert.deepEqual(actions,['list']);
+});

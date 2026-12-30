@@ -140,3 +140,21 @@ test('Firebase JWT é validado antes da chamada ao binding privado e a busca usa
   assert.equal((await searchGet({ request: new Request('https://example.invalid/api/inpi-search?q=AURORA', { headers: { authorization: `Bearer ${token()}` } }), env })).status, 200);
   assert.equal(called, 1);
 });
+
+test('a central usa apenas o UID do token e mantém a resposta privada',async()=>{
+  const {onRequestPost}=await import('../functions/api/inpi-watches.js');
+  let sent;
+  const env={INPI_SERVICE_TOKEN:'synthetic',INPI_INDEX:{async fetch(url,init){
+    assert.equal(new URL(url).pathname,'/watches');
+    sent=JSON.parse(init.body);return Response.json({watches:[]});
+  }}};
+  const request=(payload,bearer)=>onRequestPost({request:new Request('https://example.invalid/api/inpi-watches',{
+    method:'POST',headers:bearer?{authorization:'Bearer '+bearer}:{},body:JSON.stringify(payload)
+  }),env});
+  assert.equal((await request({action:'list'})).status,401);
+  const bearer=token({sub:'user-watch'});
+  assert.equal((await request({action:'raw'},bearer)).status,400);
+  const res=await request({action:'create',uid:'intruder',brand:'Teste',documents:['private'],events:['fake']},bearer);
+  assert.equal(res.status,200);assert.equal(res.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(sent,{action:'create',uid:'user-watch',brand:'Teste'});
+});

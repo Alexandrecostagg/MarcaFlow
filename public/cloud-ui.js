@@ -1,3 +1,4 @@
+import {loadWatchCount,prepareWatchLink} from './rpi-center.js';
 import { data, ensureCollections, iso, workspaceSession, legacyWorkspace } from "./store.js?v=2026.12.01";
 import { V2_RECOMMENDED_BYTES } from "./workspace.js?v=2026.12.01";
 import { escapeHtml, openModal, closeModal, guardWorkspaceAction, downloadJson } from "./utils.js?v=2026.12.01";
@@ -64,6 +65,7 @@ export function updateCloudUi() {
 /** Limpa os formulários abertos e carrega a sessão correspondente à conta informada. */
 export async function changeAccount(user, onRender = () => window.render?.()) {
   resetAccountUiState(user);
+  prepareWatchLink();
   document.getElementById("global-search").value = "";
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
   document.querySelectorAll("dialog form").forEach(form => form.reset());
@@ -71,6 +73,7 @@ export async function changeAccount(user, onRender = () => window.render?.()) {
   if (workspaceSession.ready) Backup.checkAndBackup();
   updateCloudUi();
   if (user?.uid && workspaceSession.ready) {
+    void loadWatchCount(user);
     void syncWithOwnRpiService({ automatic: true, onRender });
   }
 }

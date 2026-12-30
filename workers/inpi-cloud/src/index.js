@@ -1,3 +1,4 @@
+import {watchSchema,watchRequest,watchBatch,reviewWatches} from './watches.js';
 import { reportSchema, reportRequest, nextReportAt, advanceReport } from './report-jobs.js';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { DurableObject } from 'cloudflare:workers';
@@ -54,6 +55,7 @@ export class InpiCatalog extends DurableObject {
     profileSchema(this.sql);
     lookupSchema(this.sql);
     reportSchema(this.sql);
+    watchSchema(this.sql);
   }
   meta(key, fallback = null) { const row = this.sql.exec('SELECT value FROM meta WHERE key=?', key).toArray()[0]; return row ? JSON.parse(row.value) : fallback; }
   write(sql, ...args) {
@@ -116,6 +118,8 @@ export class InpiCatalog extends DurableObject {
       // A prepared edition can advance without downloading the portal again.
       // historyStep still enforces its UTC budget, leases and storage ceilings.
       if (!updated) await this.historyStep();
+      try { reviewWatches(this); }
+      catch { console.warn('Revisão de vigências adiada para o próximo alarme.'); }
       await advanceReport(this);
       const stage = this.meta('editionStage');
       if (!stage || stage.status === 'paused-budget' || stage.status === 'paused-storage' || this.meta('history',{}).status==='paused-user') { if(!await advanceLookup(this))await refreshProfile(this); }
@@ -329,6 +333,7 @@ export class InpiCatalog extends DurableObject {
     const reservation = historical ? Math.max(10000, budgetCredit) : 10000;
     if (used + reservation + (historical ? 32 : 0) > (historical ? 45000 : WRITE_BUDGET)) throw new RequestError('Atualização adiada para preservar a franquia gratuita compartilhada.', 429);
     return this.mutate(() => {
+      const alerts=!historical&&Number(edition.rpi)>Number(state.lastRpi)?watchBatch(this,edition):null;
       let added = 0, updatedPacks = 0;
       // Um bloco por vez limita memória; todos são confirmados na mesma
       // transação, junto com o marcador da edição, ou nenhum é alterado.
@@ -337,6 +342,7 @@ export class InpiCatalog extends DurableObject {
         const byNumber = new Map(pack.map(r => [r.number, r]));
         for (const rec of incoming) {
           const record = mergeProcess(byNumber.get(rec.number) || {}, rec, edition);
+          alerts?.accept(rec,record);
           if (!byNumber.has(rec.number)) added++;
           byNumber.set(rec.number, record);
         }
@@ -349,6 +355,7 @@ export class InpiCatalog extends DurableObject {
       const advances = Number(edition.rpi) > Number(state.lastRpi || 0);
       this.setMeta('status', { ...state, lastRpi: advances ? edition.rpi : state.lastRpi, lastPublicationDate: advances ? edition.publicationDate : state.lastPublicationDate, lastSyncedAt: meta.imported_at, totalProcesses: state.totalProcesses + added, editionsCount: state.editionsCount + 1, editions: [meta, ...state.editions].sort((a, b) => Number(b.rpi) - Number(a.rpi)) });
       if (historical) this.setMeta('history', { ...this.meta('history', {}), inFlightRows: 0 });
+      alerts?.publish();
       return { updated: true, rpi: edition.rpi, added, updatedPacks };
     }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: historical ? 900000000 : 0 });
   }
@@ -385,6 +392,12 @@ export class InpiCatalog extends DurableObject {
       if (!health.ok) throw new RequestError('Catálogo em preparação.', 503);
       if (url.pathname.startsWith('/history/')) return await this.historyCommand(request, url);
       if (url.pathname === '/search' && request.method === 'GET') return json(this.search(url));
+      if(url.pathname==='/watches'&&request.method==='POST'){
+        const {value}=await readBody(request);
+        const result=watchRequest(this,value);
+        if(value.action==='create'||value.action==='resume')await this.ensureAlarm();
+        return json(result);
+      }
       if(url.pathname==='/owners/lookup'&&request.method==='POST'){
         const {value}=await readBody(request);
         enqueueLookup(this,value.cnpj);await this.wakeOwnerLookup();

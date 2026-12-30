@@ -147,3 +147,54 @@ existentes permanecem intactos. Valide com SQLite real, falha da fonte,
 persistência após reinício, isolamento por CNPJ, paginação, rejeição anônima e
 uma consulta autenticada em produção. Os resultados desta consulta não
 garantem levantamento exaustivo de todos os direitos do titular no INPI.
+
+## Monitoramento contínuo e central da RPI
+
+Em **Alertas → Novo monitoramento**, cadastre um termo com pelo menos três
+caracteres alfanuméricos ou até 20 números de processo. Na investigação, use
+**Monitorar esta investigação na RPI** para revisar o termo, as classes de Nice
+e os processos selecionados. A ativação é explícita e independe do relatório
+temporário. Um link com o fragmento `#monitorar=TERMO&processos=900000001&classes=35`
+só preenche o formulário. O fragmento não vai para o servidor na navegação.
+
+A central privada exibe avisos novos e lidos, com filtros por monitoramento e
+tipo. A referência inicial usa o último ato já conhecido por ficha oficial.
+Ela não dispara um aviso retroativo. A vigilância considera edições posteriores
+à última confirmada ou à edição já em preparação no momento da ativação.
+Pausar mantém a caixa. Retomar não reprocessa o intervalo pausado. Remover
+apaga a regra e seus avisos. A central é independente das configurações de
+prazos da carteira. Não há envio por e-mail, push externo ou mensageiros.
+
+O alarme existente do catálogo consulta o portal em intervalos de cerca de
+30 minutos. O código lê os registros no fluxo da importação direta ou nos
+lotes de preparação. Um rascunho privado no SQLite acompanha o cursor. A
+publicação dos avisos ocorre na transação que confirma a edição. Repetições
+preservam a leitura e o histórico não gera novas publicações. Despachos
+distintos do mesmo processo são preservados. Um aviso de citação distingue
+o pedido publicado dos processos explicitamente citados no texto complementar.
+O filtro considera o nome normalizado, sua presença em nomes compostos e a
+coincidência fonética integral. Classes iguais ou afins aumentam a prioridade
+sem excluir outras. Não há reconhecimento de logotipos. O conteúdo disponível
+no XML e nas fichas condiciona a cobertura.
+
+A vigência usa apenas datas expressas das fichas oficiais disponíveis ou das
+novas publicações dos processos cadastrados. Os marcos internos de revisão
+são 365, 180, 90, 30, 7 e 0 dias, por data civil em UTC−3. A criação apresenta
+no máximo o marco já atingido mais próximo por processo. O alarme consulta
+o índice de datas e confere até cinco regras vencidas por execução. Novas
+datas substituem as anteriores nos próximos lembretes. Confirme a situação
+na RPI e no pePI antes de agir.
+
+Limites iniciais para proteger a franquia compartilhada
+
+- 8 regras por conta, 32 regras no serviço incluindo pausadas.
+- Até 16 ocorrências por regra e edição, priorizando o número acompanhado.
+- Até 60 avisos recentes por regra. Descartes ficam sinalizados na central.
+- Cadastros e revisões respeitam a margem de 45 mil escritas e 750 MB.
+  A importação preserva seu próprio orçamento. A central não usa IA, D1,
+  varredura de todo o catálogo por usuário ou novo agendamento.
+- A API autenticada `POST /api/inpi-watches` usa o UID verificado no Pages.
+  Dados da central não são adicionados ao arquivo da carteira nem ao cache
+  público. Os backups existentes permanecem independentes. A tabela é
+  aditiva. Para retorno, preserve a tabela e conclua os lotes antes de
+  reverter o código para evitar lacunas no processamento dos avisos.

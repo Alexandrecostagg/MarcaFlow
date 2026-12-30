@@ -1,3 +1,4 @@
+import {prepareWatchLink,refreshVisibleCenter} from './rpi-center.js';
 import { data, save, ensureCollections } from "./store.js?v=2026.12.01";
 import { urgentProcesses } from "./business.js?v=2026.12.01";
 import { closeModal, guardWorkspaceAction } from "./utils.js?v=2026.12.01";
@@ -47,7 +48,9 @@ function render() {
   document.getElementById("page-title").textContent = VIEW_TITLES[appState.view];
   document.getElementById("app-view").innerHTML = renderViewContent(appState.view);
   document.querySelectorAll(".nav-item[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === appState.view));
-  document.getElementById("alert-count").textContent = urgentProcesses().length;
+  const badge=document.getElementById('alert-count');
+  badge.dataset.deadlines=String(urgentProcesses().length);
+  badge.textContent=Number(badge.dataset.deadlines)+appState.rpiUnread;
   bindViewEvents();
   updateCloudUi();
 }
@@ -214,7 +217,7 @@ function bindShellEvents() {
     appState.listPages.clients = appState.listPages.processes = appState.listPages.documents = appState.listPages.movements = 1;
     render();
   });
-  document.getElementById("notification-button").addEventListener("click", () => { appState.view = "deadlines"; render(); });
+  document.getElementById("notification-button").addEventListener("click", () => { appState.view = "alerts"; render(); });
   document.getElementById("mobile-menu-toggle")?.addEventListener("click", () => {
     const sidebar = document.querySelector(".sidebar");
     sidebar.classList.toggle("open");
@@ -244,8 +247,13 @@ bindCloudAndImportEvents({ onRender: render });
 bindWorkspaceDialogs({ onRender: render });
 
 ensureCollections();
+prepareWatchLink();
+window.addEventListener('hashchange',()=>{
+  if(window.location.hash.startsWith('#monitorar=')){prepareWatchLink();render();}
+});
 render();
 startAlertChecker();
+setInterval(refreshVisibleCenter,30*60*1000).unref?.();
 A11y.init();
 A11y.addAriaLabels();
 A11y.enableKeyboardShortcuts();

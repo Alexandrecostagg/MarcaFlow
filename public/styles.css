@@ -334,3 +334,27 @@ label input:focus, label select:focus, label textarea:focus { border-color: #73a
 #company-comparison-form [hidden] { display:none; }
 #company-comparison-result:not(:empty) { margin-top: 20px; }
 #company-comparison-result .comparison-report p { font-size: inherit; }
+
+/* Central da RPI */
+.rpi-center { margin-bottom:18px; overflow-wrap:anywhere; }
+.rpi-center .panel-header,.rpi-center .page-actions { flex-wrap:wrap; gap:10px; }
+.watch-create { background:var(--green-light); padding:14px; margin:14px 0; border-radius:9px; }
+.watch-create summary,.watch-card summary { cursor:pointer; color:#18594b; font-weight:650; }
+.watch-form { margin-top:14px; }
+.watch-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); background:#113f38; color:white; border-radius:10px; gap:14px; padding:18px; align-items:center; }
+.watch-summary strong { display:block; font-size:23px; color:#adf5d7; }
+.watch-card,.watch-filters { display:flex; flex-wrap:wrap; align-items:center; gap:14px; justify-content:space-between; padding:16px 0; border-bottom:1px solid var(--line); }
+.watch-card details { flex-basis:100%; }
+.watch-filters label { max-width:100%; min-width:0; }
+.watch-filters select { display:block; margin-top:6px; max-width:100%; }
+.watch-event { padding:16px; margin:12px 0; background:#f4faf8; border-left:4px solid #147960; border-radius:6px; }
+.watch-event.is-read { background:white; border-color:#bdceca; }
+.watch-meta { font-size:13px; font-weight:600; color:#346356; }
+.watch-event h4 { font-size:17px; margin:10px 0; }
+.watch-event p,.watch-card p { margin:6px 0; line-height:1.5; }
+.rpi-center a { color:#075f82; text-decoration:underline; }
+
+.watch-filters input[type=checkbox] { width:auto; }
+.watch-form label span,.watch-form input,.watch-form textarea,.watch-form .subtle,.rpi-center .subtle { font-size:14px; }
+.watch-form output { font-weight:600; }
+@media(max-width:640px){.watch-summary{grid-template-columns:1fr 1fr}.watch-filters label{width:100%}}

@@ -18,7 +18,7 @@ const sample = number => `<?xml version="1.0" encoding="UTF-8"?><revista numero=
 const bundled = await build({ entryPoints: ['workers/inpi-cloud/src/index.js'], bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 const alarmBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class FastCatalog extends Base {async ensureAlarm(){return super.ensureAlarm(5);}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 // PITR não existe no Miniflare; apenas o bookmark é substituído nesta fixture.
-const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; import {advanceLookup} from './workers/inpi-cloud/src/owner-lookup.js'; import {advanceReport} from './workers/inpi-cloud/src/report-jobs.js'; import {reportImages} from './workers/inpi-cloud/src/report-images.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} refreshProfileForTest(){return refreshProfile(this);} async wakeOwnerLookup(){} async imagesForTest(raw){const data=JSON.parse(raw);await reportImages(this,data);return JSON.stringify(data.images);} reportForTest(){this.sql.exec('UPDATE comparison_jobs SET due=0');return advanceReport(this);} advanceLookupForTest(){this.sql.exec(\"UPDATE owner_queries SET next_run_at='2000-01-01T00:00:00.000Z'\");return advanceLookup(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
+const historyBundle = await build({ stdin: { contents: "import {InpiCatalog as Base} from './workers/inpi-cloud/src/index.js'; import {reviewWatches} from './workers/inpi-cloud/src/watches.js'; import {refreshProfile} from './workers/inpi-cloud/src/profiles.js'; import {advanceLookup} from './workers/inpi-cloud/src/owner-lookup.js'; import {advanceReport} from './workers/inpi-cloud/src/report-jobs.js'; import {reportImages} from './workers/inpi-cloud/src/report-images.js'; export {default} from './workers/inpi-cloud/src/index.js'; export class HistoryCatalog extends Base {recoveryBookmark(){return Promise.resolve('synthetic-recovery-bookmark');} metaForTest(key){return JSON.stringify(this.meta(key));} profileSqlForTest(sql,...args){const r=this.sql.exec(sql,...args);return JSON.stringify({rows:r.toArray(),rowsRead:r.rowsRead});} reviewForTest(day){reviewWatches(this,day);} refreshProfileForTest(){return refreshProfile(this);} async wakeOwnerLookup(){} async imagesForTest(raw){const data=JSON.parse(raw);await reportImages(this,data);return JSON.stringify(data.images);} reportForTest(){this.sql.exec('UPDATE comparison_jobs SET due=0');return advanceReport(this);} advanceLookupForTest(){this.sql.exec(\"UPDATE owner_queries SET next_run_at='2000-01-01T00:00:00.000Z'\");return advanceLookup(this);} deleteAlarmForTest(){return this.ctx.storage.deleteAlarm();} runAlarmForTest(){return this.alarm();}}", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral', mainFields: ['browser', 'module', 'main'], external: ['node:crypto', 'node:buffer', 'node:zlib', 'cloudflare:workers'] });
 function manifest(groups) {
   const raw = JSON.stringify({ groups });
   return { raw, value: { generation: createHash('sha256').update(raw).digest('hex'), packs: groups.length, parts: [{ file: '0000.json', sha256: createHash('sha256').update(raw).digest('hex') }], status: { totalProcesses: groups.reduce((n, g) => n + g.records.length, 0), lastRpi: '2999', editionsCount: 1, coverage: 'imported-editions-only', editions: [{ rpi: '2999', publication_date: '2026-12-22', total_processes: 3, source_sha256: 'synthetic' }] } } };
@@ -576,4 +576,129 @@ test('Worker aceita marcador final JPEG antes do fim da resposta e não segue re
   const selected=officialRecords.slice(0,2).map(p=>({...p,presentation:'Mista',source:{officialConfirmed:true,url:p.url}}));
   const images=JSON.parse(await stub.imagesForTest(JSON.stringify({companies:[{selected}],citedProcesses:[],limitations:[]})));
   assert.deepEqual(images,{[selected[0].number]:jpeg.toString('base64')});
+});
+
+const watch=(call,body={},uid='owner-A')=>call('/watches',{action:'list',...body,uid});
+const activeRule={action:'create',brand:'Solár',numbers:['900000001'],classes:['35']};
+test('central RPI pública só pelo UID autenticado, idempotente, sem reabrir alertas no replay',async t=>{
+  const f=await stagedFixture(t);
+  const {call,stub,edition}=f;
+  assert.equal((await call('/watches',activeRule,'invalid')).status,401);
+  assert.equal((await call('/watches',activeRule)).status,401);
+  for(const override of [{numbers:['123']},{classes:['46']},{brand:'',numbers:[]},{brand:'X'},{numbers:Array(21).fill('900000003')}]){
+    assert.equal((await watch(call,{...activeRule,...override})).status,400);
+  }
+  const initial=await (await watch(call,activeRule)).json();
+  assert.equal(initial.unread,0);
+  const id=initial.watches[0].id;
+  const same=await(await watch(call,{...activeRule,brand:'SOLAR'})).json();
+  assert.equal(same.duplicate,true);assert.equal(same.watches.length,1);
+  const rec=edition.records[0];
+  const movement={...rec,brand:'',dispatches:[rec.dispatches[0],rec.dispatches[0],{code:'222',name:'Exame'}]};
+  const incoming={...edition,rpi:'3000',records:[movement,
+    {...rec,number:'901000002',brand:'Solar Café'},
+    {...rec,number:'901000003',brand:'Outra'}]};
+  await stub.applyEdition(incoming);
+  const list=await(await watch(call)).json();
+  assert.equal(list.unread,3);
+  const events=list.watches[0].events;
+  assert.equal(events.filter(e=>e.kind==='movement').length,2);
+  assert.equal(events.find(e=>e.kind==='similar').related,true);
+  assert.equal((await(await watch(call,{},'owner-B')).json()).watches.length,0);
+  for(const action of ['read','unread','pause','resume','remove']){
+    assert.equal((await watch(call,{action,id,key:events[0].key},'owner-B')).status,404);
+  }
+  assert.equal((await(await watch(call,{action:'read',id,key:events[0].key})).json()).unread,2);
+  await stub.applyEdition(incoming);
+  assert.equal((await(await watch(call,{action:'count'})).json()).unread,2);
+  assert.equal((await(await watch(call,{action:'unread',id,key:events[0].key})).json()).unread,3);
+  await watch(call,{action:'pause',id});
+  await stub.applyEdition({...incoming,rpi:'3001'});
+  assert.equal((await(await watch(call,{action:'resume',id})).json()).unread,3);
+  await stub.applyEdition({...incoming,rpi:'3002'});
+  assert.equal((await(await watch(call)).json()).unread,6);
+  assert.equal((await(await watch(call,{action:'remove',id})).json()).watches.length,0);
+});
+
+test('o alarme confirma a edição e o aviso sem acesso do navegador, inclusive nome fonético',async t=>{
+  const xml=sample(3000).replace('Solar Café','Kaxa');
+  const {call,mf}=await create(t,async req=>new URL(req.url).pathname==='/rpi/'?
+    new Response('<a href="RM3000.zip">RPI</a>'):new Response(zipSync({'RM3000.xml':strToU8(xml)})),'history');
+  await seed(call,[{prefix:'900',records:[record('900000001','NOME')]}]);
+  const ns=await mf.getDurableObjectNamespace('CATALOG'),stub=ns.get(ns.idFromName('catalog-v1'));
+  await watch(call,{action:'create',brand:'Kasa',classes:['35']});
+  await stub.runAlarmForTest();
+  const list=await(await watch(call)).json();
+  assert.equal(list.lastRpi,'3000');assert.equal(list.unread,1);
+  assert.equal(list.watches[0].events[0].reason,'Semelhança fonética');
+  assert.equal(list.watches[0].events[0].kind,'application');
+  assert.ok(list.lastCheck);assert.equal(list.delayed,false);
+  assert.equal(list.aiUsed,false);assert.equal(list.macRequired,false);
+});
+
+test('central RPI respeita a transação dos lotes e não dispara histórico como novidade',async t=>{
+  const f=await stagedFixture(t);
+  const {call,stub,edition,storage}=f;
+  await watch(call,activeRule);
+  await stub.applyEdition(edition,{historical:true});
+  assert.equal((await(await watch(call)).json()).unread,0);
+  const next={...edition,rpi:'3000',records:edition.records.map((r,i)=>({...r,brand:'SOLAR '+i}))};
+  await stub.queueEdition(next);
+  while((await f.getMeta('editionStage')).phase!=='commit')await f.step();
+  const before=await(await watch(call)).json();
+  assert.equal(before.unread,0);assert.equal(before.pending,'3000');
+  assert.equal(JSON.stringify(await(await call('/ready')).json()).includes('owner-A'),false);
+  await storage.exec("CREATE TRIGGER watch_fail BEFORE UPDATE ON rpi_watches BEGIN SELECT RAISE(ABORT,'rollback'); END");
+  assert.equal((await f.step()).failed,true);
+  assert.equal((await(await watch(call)).json()).lastRpi,'2999');
+  assert.equal((await(await watch(call)).json()).unread,0);
+  await storage.exec('DROP TRIGGER watch_fail');
+  assert.equal((await f.step()).processed,true);
+  const after=await(await watch(call)).json();
+  assert.equal(after.lastRpi,'3000');assert.equal(after.unread,16);assert.equal(after.watches[0].dropped,20);
+  assert.ok(after.watches[0].events.some(e=>e.kind==='movement'));
+  assert.equal(await f.getMeta('watchDraft'),null);
+});
+
+test('vigência usa a ficha oficial, separa referências antigas e evita avisos diários repetidos',async t=>{
+  const {call,storage,stub}=await stagedFixture(t);
+  const date=days=>new Date(Date.now()-10800000+days*86400000).toISOString().slice(0,10);
+  const profile={brand:'Solar',source:{kind:'official-register'},status:'Registro em vigor',expiryDate:date(100),
+    history:[{rpi:'2990',publication_date:'2026-10-20',dispatch_name:'Concessão de registro'}]};
+  await storage.exec("INSERT INTO process_profiles VALUES(?,?,?,?,?,?)",'900000001','',profile.brand,JSON.stringify(profile),'2100-01-01','');
+  const first=await(await watch(call,activeRule)).json();
+  assert.equal(first.unread,1);assert.equal(first.watches[0].history.length,1);
+  assert.equal(first.watches[0].events[0].kind,'expiry');
+  assert.equal(first.watches[0].expiries['900000001'].next,date(10));
+  await stub.reviewForTest(date(10));await stub.reviewForTest(date(11));
+  const second=await(await watch(call)).json();
+  assert.equal(second.unread,2);assert.match(second.watches[0].events[0].title,/90 dias/);
+  await storage.exec("UPDATE meta SET value=? WHERE key='writeBudget'",JSON.stringify({day:new Date().toISOString().slice(0,10),rows:44980}));
+  assert.equal((await watch(call,{action:'create',brand:'Teste'})).status,429);
+  await stub.reviewForTest(date(71));
+  assert.equal((await(await watch(call)).json()).unread,2);
+  await storage.exec("UPDATE meta SET value=? WHERE key='writeBudget'",JSON.stringify({day:'2000-01-01',rows:0}));
+  profile.expiryDate=date(3500);profile.source.checkedAt=date(60)+'T10:00:00Z';
+  await storage.exec("UPDATE process_profiles SET payload=? WHERE number='900000001'",JSON.stringify(profile));
+  await stub.reviewForTest(date(71));
+  const renewed=await(await watch(call)).json();
+  assert.equal(renewed.unread,2);assert.equal(renewed.watches[0].expiries['900000001'].date,date(3500));
+});
+
+test('nome apenas em anterioridade gera citação sem atribuir a marca ao pedido',async t=>{
+  const {call,stub,edition}=await stagedFixture(t);
+  await watch(call,{action:'create',brand:'SÓLAR'});
+  await watch(call,{action:'create',numbers:['900000002']},'owner-B');
+  const rec={...edition.records[0],brand:'',number:'911111111',dispatches:[
+    {code:'IPAS024',name:'Indeferimento do pedido',complementaryText:'Processo 900000002 (SOLAR).'},
+    {code:'A',name:'Outro ato',complementaryText:'Sem referências.'}
+  ]};
+  await stub.applyEdition({...edition,rpi:'3000',records:[rec]});
+  for(const uid of ['owner-A','owner-B']){
+    const result=await(await watch(call,{},uid)).json();
+    assert.equal(result.unread,1);
+    const event=result.watches[0].events[0];
+    assert.equal(event.kind,'citation');assert.equal(event.number,'911111111');
+    assert.equal(event.brand,'');assert.deepEqual(event.references,['900000002']);
+  }
 });
