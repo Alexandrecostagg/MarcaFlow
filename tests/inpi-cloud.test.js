@@ -738,3 +738,44 @@ test('custos: gravação que ultrapassaria o teto é revertida, inclusive o cont
   assert.equal(h.costLimits.dailyWrites,60000);
   assert.equal(h.lastRpi,'2999');
 });
+
+test('relatório só encurta o prazo da conta que abriu e libera o arquivo sem atingir o catálogo',async t=>{
+  const {call,storage,mf}=await historyFixture(t);
+  const ns=await mf.getDurableObjectNamespace('CATALOG'),stub=ns.get(ns.idFromName('catalog-v1'));
+  const original=Date.now()+86400000;
+  const bytes=zlibSync(strToU8(JSON.stringify({pdf:'PDF sintetico',images:{}})));
+  for(const uid of ['A','B','C']){
+    const expiry=uid==='C'?Date.now()+60000:original;
+    await storage.exec('INSERT INTO comparison_jobs(uid,input,output,expires,due) VALUES(?,?,?,?,?)',uid,'',bytes,expiry,expiry);
+  }
+  const latest=uid=>call('/owners/report',{uid,action:'latest'});
+  const meta=async uid=>JSON.parse(await stub.profileSqlForTest('SELECT expires,due FROM comparison_jobs WHERE uid=?',uid)).rows[0];
+  const near=await meta('C');
+  assert.equal((await latest('C')).status,200);
+  assert.deepEqual(await meta('C'),near);
+  const now=Date.now(),first=await(await latest('A')).json();
+  assert.equal(first.pdf,'PDF sintetico');
+  const end=Date.parse(first.availableUntil);
+  assert.ok(end>=now+900000&&end<=Date.now()+900000);
+  assert.deepEqual(await meta('A'),{expires:end,due:end});
+  const after=await(await call('/ready')).json();
+  assert.equal((await(await latest('A')).json()).availableUntil,first.availableUntil);
+  assert.equal((await(await call('/ready')).json()).writeBudget.rows,after.writeBudget.rows);
+  assert.deepEqual(await meta('B'),{expires:original,due:original});
+  await storage.exec("UPDATE comparison_jobs SET expires=0,due=-1 WHERE uid='A'");
+  assert.equal((await latest('A')).status,404);
+  await stub.runAlarmForTest();
+  assert.equal(await meta('A'),undefined);
+  assert.deepEqual(await meta('B'),{expires:original,due:original});
+  assert.equal((await call('/process/900000001')).status,200);
+});
+
+test('saldo esgotado mantém relatório acessível com o vencimento original',async t=>{
+  const day=new Date().toISOString().slice(0,10);
+  const {call,storage}=await historyFixture(t,{quota:{day,rows:60000,nativeRowsKnown:60000}});
+  const expires=Date.now()+3600000;
+  await storage.exec('INSERT INTO comparison_jobs(uid,input,output,expires,due) VALUES(?,?,?,?,?)','A','',zlibSync(strToU8('{"pdf":"teste"}')),expires,expires);
+  const result=await(await call('/owners/report',{uid:'A',action:'latest'})).json();
+  assert.equal(result.pdf,'teste');
+  assert.equal(Date.parse(result.availableUntil),expires);
+});

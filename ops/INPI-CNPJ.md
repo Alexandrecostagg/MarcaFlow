@@ -39,8 +39,14 @@ A interface envia uma solicitação autenticada a `POST /api/inpi-compare` com
 `action: generate`. O Worker usa o alarme já existente para montar PDF e HTML
 mesmo sem navegador aberto. **Abrir último relatório** usa `action: latest` com
 o UID da autenticação Firebase, nunca com dados de identidade do corpo.
-O último resultado de cada conta é privado por 24 horas e substituído no novo
-pedido. O alarme remove registros expirados. Até 20 relatórios por dia no serviço,
+O último resultado de cada conta é privado e pode aguardar a primeira leitura
+por até 24 horas após o preparo. A primeira leitura reduz o prazo restante para
+no máximo 15 minutos. Novas leituras não adiam a expiração. Um novo pedido
+substitui o anterior. A página mantém a cópia aberta para baixar PDF ou HTML.
+A API informa o prazo real em `availableUntil`. Se o orçamento de escrita
+estiver esgotado, o prazo anterior continua até a próxima leitura com saldo ou
+a expiração. O alarme remove a linha temporária vencida quando houver margem,
+sem tocar nas fichas oficiais, índices, alertas, cópias baixadas ou backups. Até 20 relatórios por dia no serviço,
 além da franquia compartilhada de descoberta. Se a consulta ainda estiver
 incompleta após 15 minutos ou faltar margem de escrita, o relatório indica
 cobertura parcial. A coleta continua e o usuário pode gerar nova versão.

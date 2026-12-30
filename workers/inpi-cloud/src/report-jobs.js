@@ -20,7 +20,7 @@ async function pdfFor(report){
   }
 }
 
-const DAY=86400000;
+const DAY=86400000, AFTER_OPEN=15*60000;
 export function reportSchema(sql){
   sql.exec('CREATE TABLE IF NOT EXISTS comparison_jobs(uid TEXT PRIMARY KEY, input TEXT NOT NULL, due INTEGER NOT NULL, expires INTEGER NOT NULL, output BLOB); CREATE INDEX IF NOT EXISTS comparison_due ON comparison_jobs(due);');
 }
@@ -38,7 +38,23 @@ export function reportRequest(c,input){
     if(!previous)throw new RequestError('Não há relatório recente nesta conta.',404);
     if(!previous.ready)return {pending:true,progress:status(c,JSON.parse(previous.input).documents)};
     const row=first(c,'SELECT output FROM comparison_jobs WHERE uid=?',uid);
-    return JSON.parse(inflateSync(new Uint8Array(row.output)).toString('utf8'));
+    const report=JSON.parse(inflateSync(new Uint8Array(row.output)).toString('utf8'));
+    // A primeira leitura reduz o prazo. Reabrir ou recarregar nunca o estende.
+    let expires=previous.expires;
+    if(expires>now+AFTER_OPEN){
+      const earlier=now+AFTER_OPEN;
+      try{
+        c.mutate(()=>{
+          c.write('UPDATE comparison_jobs SET expires=?,due=? WHERE uid=? AND expires=? AND output IS NOT NULL',earlier,earlier,uid,previous.expires);
+          return {};
+        },{maxRows:8});
+        expires=earlier;
+      }catch(error){
+        // O teto diário não deve impedir o acesso ao resultado já pronto.
+        if(error.status!==429)throw error;
+      }
+    }
+    return {...report,availableUntil:new Date(expires).toISOString()};
   }
   const documents=comparisonDocuments(input.documents);
   if(action!=='generate'||!documents)throw new RequestError(comparisonError);
@@ -103,6 +119,6 @@ export async function advanceReport(c){
     output=deflateSync(JSON.stringify({error:message}));
   }
   const expires=Date.now()+DAY;
-  c.mutate(()=>{c.write("UPDATE comparison_jobs SET input='',output=?,due=?,expires=? WHERE uid=?",output,expires,expires,job.uid);return {};},{maxRows:10,storageCeiling:750000000});
+  c.mutate(()=>{c.write("UPDATE comparison_jobs SET input='',output=?,due=?,expires=? WHERE uid=? AND expires=? AND output IS NULL",output,expires,expires,job.uid,job.expires);return {};},{maxRows:10,storageCeiling:750000000});
   return true;
 }

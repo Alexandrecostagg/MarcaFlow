@@ -99,6 +99,12 @@ function download(blob,file){
 function show(container,report){
   const name='relatorio-marcas-'+report.generatedAt.slice(0,10);
   container.innerHTML=`<div class="page-actions">${report.pdf?'<button type="button" class="primary-button" id="download-company-pdf">Baixar PDF</button>':''}<button type="button" class="secondary-button" id="download-company-report">Baixar HTML</button></div><details class="watch-create" data-report-watch></details>${renderComparison(report,true)}`;
+  if(report.availableUntil){
+    const note=document.createElement('p');
+    note.className='subtle';
+    note.textContent='Cópia na nuvem disponível até '+new Date(report.availableUntil).toLocaleString('pt-BR')+'. Baixe o PDF ou HTML antes de sair desta página.';
+    container.querySelector('.page-actions').after(note);
+  }
   bindInvestigation(container);
   bindReportWatch(container,report);
   container.querySelector('#download-company-pdf')?.addEventListener('click',()=>{

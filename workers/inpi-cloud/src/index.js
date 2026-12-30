@@ -146,7 +146,10 @@ export class InpiCatalog extends DurableObject {
       const plan = this.meta('history'), stage = this.meta('editionStage'), regular = Date.now() + 1800000;
       const activeStage = stage && stage.status !== 'paused-storage' && !(stage.kind === 'history' && plan?.status === 'paused-user');
       const historyNext = activeStage ? Math.min(regular, Math.max(Date.now() + STAGE_INTERVAL_MS, Date.parse(stage.nextRunAt || '') || regular)) : plan?.status === 'running' || plan?.status === 'waiting-retry' ? Math.min(regular, Math.max(Date.now() + HISTORY_INTERVAL_MS, Date.parse(plan.nextRunAt || '') || regular)) : regular;
-      const next = Math.min(historyNext, Math.max(Date.now()+1000,nextReportAt(this)||regular), Math.max(Date.now()+1000,Date.parse(nextLookupAt(this)||'')||regular));
+      // Evita tentar limpar um relatório vencido a cada segundo sem saldo de gravações.
+      const budget=this.meta('writeBudget',{});
+      const paused=budget.day===new Date().toISOString().slice(0,10)&&budget.rows>=WRITE_BUDGET-8;
+      const next = Math.min(historyNext, paused?regular:Math.max(Date.now()+1000,nextReportAt(this)||regular), Math.max(Date.now()+1000,Date.parse(nextLookupAt(this)||'')||regular));
       await this.ctx.storage.setAlarm(next);
       this.mutate(() => { this.setMeta('scheduler', { ...this.meta('scheduler', {}), lastAlarmAt: new Date().toISOString(), nextAlarmAt: new Date(next).toISOString() }); return {}; });
     }
@@ -426,6 +429,10 @@ export class InpiCatalog extends DurableObject {
         const {value}=await readBody(request);
         try{
           const report=reportRequest(this,value);
+          if(report.availableUntil){
+            const expiry=Date.parse(report.availableUntil),alarm=await this.ctx.storage.getAlarm();
+            if(alarm===null||alarm>expiry)await this.ctx.storage.setAlarm(expiry);
+          }
           return json(report,report.pending?202:report.error?422:200);
         }finally{if(value.action==='generate')await this.wakeOwnerLookup();}
       }
