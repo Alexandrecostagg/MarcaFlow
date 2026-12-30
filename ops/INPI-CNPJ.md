@@ -28,7 +28,7 @@ indicada; não é certidão de todos os direitos, nem abrange processos sigiloso
 patentes ou decisões judiciais. Matriz e filiais são consultadas pelo CNPJ
 informado, sem atribuição automática de direitos entre documentos distintos.
 
-Em **Busca de marcas → Comparar empresas**, informe de 2 a 6 CNPJs distintos.
+Em **Busca de marcas → Investigação de marcas**, informe de 2 a 6 CNPJs distintos.
 Use **Adicionar empresa** para incluir mais titulares. A marca e o contexto são
 opcionais. Uma marca restringe as fichas detalhadas e os pares de nomes analisados.
 O resumo ainda indica pedidos pendentes fora do foco. O relatório separa os atos
@@ -56,6 +56,32 @@ logotipos, consulta de contratos, pesquisa societária nem processamento por IA.
 O PDF usa fonte de 14,5 pontos no texto e pode resumir inventários extensos.
 Se a saída compactada exceder 1,75 MB, o serviço pede um recorte menor.
 Não há escrita na carteira, envio externo do relatório nem alteração dos backups.
+
+## Investigação e triagem de risco
+
+Selecione **Investigar e gerar relatório**. A linha do tempo cruza as fichas
+selecionadas por data, empresa, processo e RPI. Os filtros da tela não alteram
+os arquivos. A data de vigência futura é uma previsão. A cronologia aproveita
+até 100 publicações por ficha. O limite diminui com o tamanho da seleção,
+dividindo 300 publicações entre as fichas com um mínimo de cinco por ficha
+quando disponíveis. O PDF compacto usa até 20 marcos e 15 comparações.
+
+A versão 1 do índice ordena os exemplos exibidos e assinala amostras parciais.
+Os pontos internos de nome (25), som (15), classe (12), itens idênticos (8),
+depósito anterior (10), situação (10) e citação entre os processos em um
+indeferimento (5) compõem a pontuação observada. A revisão da arte (15) fica
+pendente. A soma do observado com os pesos não avaliados dá o teto teórico.
+Ficha desatualizada, titularidade incerta ou situação indeterminada deixam o
+par inconclusivo. Casos históricos ficam separados e sem nota de risco atual.
+
+Abaixo de 25 pontos a prioridade só é baixa quando o teto também fica abaixo
+de 25. A partir de 25 há atenção, de 50 investigação recomendada e de 75
+investigação prioritária. O índice é uma heurística de revisão interna, sem
+calibração estatística ou chancela do INPI. Confira as fontes, os produtos,
+as apresentações e os recursos. A ausência de coincidências entre os CNPJs
+não determina disponibilidade. A versão 3 do relatório usa o mesmo
+armazenamento, orçamento e prazo de expiração. Relatórios anteriores continuam
+legíveis até expirar.
 
 ## Perfis complementares anteriores
 
