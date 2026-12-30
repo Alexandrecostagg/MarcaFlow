@@ -91,3 +91,23 @@ test('readiness detecta falha ou atraso do atualizador mesmo com catálogo preen
   }
   assert.equal(inpiSyncHealthy({ scheduler: { enabled: true, lastSuccessAt: new Date(now - 1800000).toISOString(), lastError: '' } }, now), true);
 });
+
+test('o aviso de 80% é agregado, não indica indisponibilidade e ignora o orçamento de ontem', async () => {
+  const budget = {day:new Date().toISOString().slice(0,10),rows:12,operations:{portfolio:79}};
+  const health = {ok:true,totalProcesses:100,writeBudget:budget,costLimits:{dailyWrites:60000,dailyOperations:{portfolio:100}}};
+  const env = { INPI_SERVICE_TOKEN:secret, INPI_INDEX:{fetch:async()=>Response.json(health)} };
+  const check=async()=> (await readiness({env})).headers.get('x-catalog-budget');
+  assert.equal(await check(),null);
+  budget.operations.portfolio++;
+  const res=await readiness({env});
+  assert.equal(res.status,200);
+  assert.equal(res.headers.get('x-catalog-budget'),'near-limit');
+  assert.doesNotMatch(await res.text(),/portfolio|budget|operations/);
+  budget.operations.portfolio=0;
+  budget.rows=48000;
+  assert.equal(await check(),'near-limit');
+  budget.day='2000-01-01';
+  assert.equal(await check(),null);
+  health.storage={bytes:600000000,historicalCeilingBytes:750000000};
+  assert.equal(await check(),'near-limit');
+});

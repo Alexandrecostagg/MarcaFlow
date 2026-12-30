@@ -10,7 +10,15 @@ export async function onRequestGet({ env }) {
     const response = await backend.fetch('/ready', { signal: AbortSignal.timeout(8000) });
     const health = response.ok ? await response.json() : null;
     if (!health?.ok || !(health.totalProcesses > 0) || !inpiSyncHealthy(health)) throw new Error('Índice ou atualização RPI não prontos.');
-    return json({ status: 'ok', configured: true, lastRpi: String(health.lastRpi || ''), coverage: 'imported-editions-only' });
+    const result = json({ status: 'ok', configured: true, lastRpi: String(health.lastRpi || ''), coverage: 'imported-editions-only' });
+    // Um sinal agregado basta para o monitor. Os saldos e as categorias continuam privados.
+    const { writeBudget: budget, costLimits: limits, storage } = health;
+    const today = budget?.day === new Date().toISOString().slice(0, 10);
+    const near = (used, limit) => limit > 0 && used >= limit * 0.8;
+    const high = today && (near(budget.rows, limits?.dailyWrites) ||
+      Object.entries(limits?.dailyOperations || {}).some(([key, limit]) => near(budget.operations?.[key], limit)));
+    if (high || near(storage?.bytes, storage?.historicalCeilingBytes)) result.headers.set('x-catalog-budget', 'near-limit');
+    return result;
   } catch {
     return json({ status: 'unavailable', configured: true }, 503);
   }

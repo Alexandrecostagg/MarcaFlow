@@ -406,10 +406,13 @@ async function reservedLoadFixture(t, count) {
   const values = JSON.stringify(Array.from({ length: count }, (_, i) => i));
   await f.storage.exec(`CREATE TRIGGER reservation_load AFTER UPDATE ON packs BEGIN INSERT INTO reservation_load SELECT value FROM json_each('${values}'); END`);
   await f.call('/history/start', { from: 2997, to: 2999 }); await f.call('/history/pause', {});
+  // Os passos desta fixture são manuais. Não concorrer com o alarme agendado por /start.
+  const ns = await f.mf.getDurableObjectNamespace('CATALOG');
+  const stub = ns.get(ns.idFromName('catalog-v1'));
+  await stub.deleteAlarmForTest();
   const h = (await (await f.call('/ready')).json()).history;
   await f.storage.exec('UPDATE meta SET value=? WHERE key=?', JSON.stringify({ ...h, status: 'running', lastRowsWritten: 8000, nextRunAt: new Date(0).toISOString() }), 'history');
-  const ns = await f.mf.getDurableObjectNamespace('CATALOG');
-  return { ...f, step: () => ns.get(ns.idFromName('catalog-v1')).historyStep() };
+  return { ...f, step: () => stub.historyStep() };
 }
 test('reserva adaptativa maior que 10 mil também define o limite real da transação', async t => {
   const { call, step } = await reservedLoadFixture(t, 10500);
@@ -701,4 +704,37 @@ test('nome apenas em anterioridade gera citação sem atribuir a marca ao pedido
     assert.equal(event.kind,'citation');assert.equal(event.number,'911111111');
     assert.equal(event.brand,'');assert.deepEqual(event.references,['900000002']);
   }
+});
+
+test('custos: reserva por operação persiste, isola categorias e renova na virada UTC', async t => {
+  const day = new Date().toISOString().slice(0,10);
+  const quota = {day, rows:100, nativeRowsKnown:100, operations:{textSearch:999, portfolio:100, comparison:100}};
+  const {call,storage} = await historyFixture(t,{quota});
+  const attempts = await Promise.all([call('/search?q=Nome'),call('/search?q=Nome')]);
+  assert.deepEqual(attempts.map(x=>x.status).sort(),[200,429]);
+  assert.equal((await call('/portfolio/analyze',{processes:[]})).status,429);
+  assert.equal((await call('/owners/compare',{})).status,429);
+  assert.equal((await call('/search?number=900000001')).status,200);
+  const h=await(await call('/ready')).json();
+  assert.deepEqual(h.writeBudget.operations,h.costLimits.dailyOperations);
+  assert.equal(h.writeBudget.rows,101);
+  await storage.exec('UPDATE meta SET value=? WHERE key=?',JSON.stringify({...h.writeBudget,day:'2000-01-01'}),'writeBudget');
+  assert.equal((await call('/portfolio/analyze',{processes:[]})).status,200);
+  const after=await(await call('/ready')).json();
+  assert.equal(after.writeBudget.day, day);
+  assert.deepEqual(after.writeBudget.operations,{portfolio:1});
+  assert.equal(after.writeBudget.rows,1);
+});
+
+test('custos: gravação que ultrapassaria o teto é revertida, inclusive o contador',async t=>{
+  const day=new Date().toISOString().slice(0,10);
+  const quota={day,rows:59999,nativeRowsKnown:59999};
+  const {call}=await historyFixture(t,{quota});
+  assert.equal((await call('/search?q=Nome')).status,429);
+  assert.equal((await call('/history/start',{from:2997,to:2999})).status,429);
+  const h=await(await call('/ready')).json();
+  assert.equal(h.history,null);
+  assert.deepEqual(h.writeBudget,quota);
+  assert.equal(h.costLimits.dailyWrites,60000);
+  assert.equal(h.lastRpi,'2999');
 });

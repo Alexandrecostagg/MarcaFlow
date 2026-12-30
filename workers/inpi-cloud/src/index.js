@@ -14,6 +14,8 @@ import { compareCompanies } from './comparison.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const WRITE_BUDGET = 60000;
+// Orçamentos internos do catálogo, compartilhados entre contas e renovados em UTC.
+const DAILY_OPERATIONS = Object.freeze({ textSearch: 1000, portfolio: 100, comparison: 100 });
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 function authorized(request, env) {
   const expected = env.INPI_SERVICE_TOKEN;
@@ -65,15 +67,29 @@ export class InpiCatalog extends DurableObject {
     return rows;
   }
   setMeta(key, value) { this.write('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value)); }
-  mutate(fn, { reserve = 0, budgetCredit = 0, maxRows = Infinity, storageCeiling = 0 } = {}) {
+  chargeOperation(operation) {
+    // Reserva antes do trabalho. Se a execução cair, não libera uma tentativa incerta.
+    this.mutate(() => ({}), { operation, maxRows: 1 });
+  }
+  mutate(fn, { operation, reserve = 0, budgetCredit = 0, maxRows = Infinity, storageCeiling = 0 } = {}) {
     const day = new Date().toISOString().slice(0, 10), stored = this.meta('writeBudget', {});
     const used = Math.max(0, (stored.day === day ? stored.rows : 0) - budgetCredit);
     const known = stored.day === day ? stored.nativeRowsKnown ?? stored.rows : 0;
     if (used + reserve >= WRITE_BUDGET) throw new RequestError('Franquia de atualização reservada atingida; retomar no próximo dia UTC.', 429);
+    const operations = stored.day === day ? { ...stored.operations } : {};
+    if (operation) {
+      const count = (operations[operation] ?? 0) + 1;
+      if (!Object.hasOwn(DAILY_OPERATIONS, operation) || !Number.isSafeInteger(count) || count > DAILY_OPERATIONS[operation] || used >= WRITE_BUDGET - 1000)
+        throw new RequestError('Limite diário da operação atingido. A cota é renovada à 0h UTC.', 429);
+      operations[operation] = count;
+    }
     this.written = 0; this.maxWrites = maxRows; this.storageCeiling = storageCeiling;
     const result = this.ctx.storage.transactionSync(() => {
       const value = fn();
-      this.setMeta('writeBudget', { day, rows: used + this.written + 1 + reserve, nativeRowsKnown: known + this.written + 1 });
+      this.setMeta('writeBudget', { day, rows: used + this.written + 1 + reserve, nativeRowsKnown: known + this.written + 1, operations });
+      // Inclui os índices, o próprio contador e as reservas ainda em aberto.
+      if (used + this.written + reserve > WRITE_BUDGET)
+        throw new RequestError('Gravação cancelada para preservar o limite diário do catálogo.', 429);
       return value;
     });
     return { ...result, rowsWritten: this.written, dailyRowsWritten: used + this.written + reserve };
@@ -99,7 +115,7 @@ export class InpiCatalog extends DurableObject {
   record(number) { const pack = this.packFor(number); return pack ? decodePack(pack.payload).find(r => r.number === number) : null; }
   health() {
     const state = this.meta('status', {}), scheduler = this.meta('scheduler', {});
-    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', coverageRange: state.ready ? coverage(state) : null, history: publicHistory(this.meta('history'), state), editionStage: this.meta('editionStage'), storage: { bytes: this.sql.databaseSize, historicalCeilingBytes: 750000000, codec: 'MFZ1+legacy-json' }, scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}) };
+    return { ...state, ok: Boolean(state.ready && state.totalProcesses > 0), authRequired: true, hosting: 'cloudflare-sqlite', macRequired: false, coverage: 'imported-editions-only', coverageRange: state.ready ? coverage(state) : null, history: publicHistory(this.meta('history'), state), editionStage: this.meta('editionStage'), storage: { bytes: this.sql.databaseSize, historicalCeilingBytes: 750000000, codec: 'MFZ1+legacy-json' }, scheduler: { enabled: true, mechanism: 'durable-object-alarm', intervalSeconds: 1800, ...scheduler }, writeBudget: this.meta('writeBudget', {}), costLimits: { dailyWrites: WRITE_BUDGET, dailyOperations: DAILY_OPERATIONS } };
   }
   async ensureAlarm(delay = 1800000) {
     if (this.meta('status', {}).ready && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + delay);
@@ -262,6 +278,7 @@ export class InpiCatalog extends DurableObject {
     }
     const terms = query.split(/\s+/).map(s => s.toLowerCase().replace(/[^a-z0-9]/g, '')).filter(s => s.length >= 2).slice(0, 6), phon = phonetic(query);
     if (terms.length) {
+      this.chargeOperation('textSearch');
       const expressions = [...terms, ...(phon ? [phon.slice(0, 5)] : [])].map(t => `"${t}"*`).join(' OR ');
       const ids = this.sql.exec('SELECT rowid FROM pack_fts WHERE pack_fts MATCH ? ORDER BY rowid', expressions).toArray();
       let textCount = 0, phonCount = 0;
@@ -291,6 +308,7 @@ export class InpiCatalog extends DurableObject {
     if (!Array.isArray(body.processes) || body.processes.length > 5000) throw new RequestError('Informe até 5000 processos.');
     const state = this.meta('status'), edition = state.editions.find(e => e.rpi === String(body.rpi || state.lastRpi));
     if (!edition) throw new RequestError('Edição não importada.', 404);
+    this.chargeOperation('portfolio');
     const tracked = new Map(body.processes.map(p => [digits(p.number), p]).filter(([n]) => n));
     const brands = body.processes.filter(p => clean(p.brand)).map(p => ({ ...p, brand: clean(p.brand).slice(0, 160) }));
     const movements = [], matched = new Set(), collisions = [];
@@ -357,7 +375,7 @@ export class InpiCatalog extends DurableObject {
       if (historical) this.setMeta('history', { ...this.meta('history', {}), inFlightRows: 0 });
       alerts?.publish();
       return { updated: true, rpi: edition.rpi, added, updatedPacks };
-    }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: historical ? 900000000 : 0 });
+    }, { budgetCredit, maxRows: historical ? reservation : Infinity, storageCeiling: 900000000 });
   }
   async sync() {
     // Mesmo em pausa diária, consultar o portal mantém o estado do monitor atual.
@@ -414,7 +432,11 @@ export class InpiCatalog extends DurableObject {
       if(url.pathname==='/owners/compare'&&request.method==='POST'){
         if(this.busy)throw new RequestError('Atualização em andamento; tente novamente em instantes.',409);
         this.busy=true;
-        try{return json(await compareCompanies(this,(await readBody(request)).value));}
+        try{
+          const {value}=await readBody(request);
+          this.chargeOperation('comparison');
+          return json(await compareCompanies(this,value));
+        }
         finally{this.busy=false;if(nextLookupAt(this))await this.wakeOwnerLookup();}
       }
       if (url.pathname === '/profiles/import' && request.method === 'POST') {

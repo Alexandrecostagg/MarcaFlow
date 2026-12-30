@@ -18,5 +18,5 @@
     "codec": "MFZ1+legacy-json"
   },
   "smokeNumber": "000568651",
-  "costPolicy": "Workers Free only; no paid resource, no plan upgrade, no paid AI; shared Free quotas apply"
+  "costPolicy": "Keep internal caps independent of plan. No new subscriptions or paid AI. Account billing controls are separate."
 }
